@@ -1,0 +1,115 @@
+<?php
+
+namespace Kanboard\Plugin\Footfall\Test;
+
+use Kanboard\Core\Http\Response;
+use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\Footfall\Controller\FootfallController;
+use Kanboard\Plugin\Footfall\Controller\FootfallSiteController;
+
+final class TemplateTest extends FootfallTestCase
+{
+    public function testStoredLabelsAndSiteNameAreEscapedInEveryView(): void
+    {
+        $now = time();
+        $project = $this->project();
+        $name = '<b>bold</b>';
+        $site = $this->sites->create($project, $name, 'example.com', $now);
+        $publicId = $this->sites->find($project, $site)['public_id'];
+        $this->member($project, $this->login('manager'), Role::PROJECT_MANAGER);
+        $this->assertTrue($this->container['configModel']->save(['application_url' => 'https://kb.example/board&team/']));
+        $this->container['memoryCache']->flush();
+        $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'range' => 'bogus']);
+
+        $path = '/<img src=x onerror=alert(1)>';
+        $source = '"><script>alert(1)</script>';
+        $event = '<svg onload=alert(1)>';
+        $tracker = $this->container['footfallIngest'];
+        $payload = ['s' => $publicId, 'h' => 'example.com', 'p' => $path];
+        $server = ['HTTP_USER_AGENT' => 'Mozilla/5.0 (X11; Linux x86_64) Firefox/120.0'];
+        foreach ([[], ['n' => 'x:y']] as $fields) {
+            $this->assertSame('stored', $tracker->record(json_encode($payload + $fields), $server, '198.51.100.42', $now));
+        }
+
+        $db = $this->container['db'];
+        $day = (int) gmdate('Ymd', $now);
+        $this->assertTrue($db->table('footfall_events')->insert([
+            'site_id' => $site, 'day' => $day, 'ts' => $now, 'visitor' => str_repeat('a', 32),
+            'kind' => 0, 'path' => '/', 'source' => $source, 'device' => 'desktop',
+            'browser' => 'Firefox', 'country' => 'US', 'name' => '',
+        ]));
+        foreach (['total' => '', 'event' => $event] as $dim => $label) {
+            $this->assertTrue($db->table('footfall_daily')->insert([
+                'site_id' => $site, 'day' => (int) gmdate('Ymd', $now - 86400), 'dim' => $dim, 'label' => $label,
+                'views' => 1, 'visitors' => 1, 'bounces' => 1, 'seconds' => 0,
+            ]));
+        }
+
+        $response = $this->createMock(Response::class);
+        $this->container['response'] = $response;
+        $html = '';
+        $response->method('html')->willReturnCallback(static function (string $data) use (&$html): void {
+            $html = $data;
+        });
+        $page = new FootfallController($this->container);
+        $manager = new FootfallSiteController($this->container);
+        $state = $this->container['footfallState'];
+
+        $state->set('geo_source', 'dbip');
+        $page->show();
+        $this->assertStringNotContainsString('IP Geolocation by DB-IP', $html);
+        $state->set('geo_active', 'dbip');
+        $page->show();
+        $this->assertStringContainsString('href="https://db-ip.com">IP Geolocation by DB-IP</a>', $html);
+        $e = $this->container['helper']->text->e(...);
+        foreach ([$name, $path, $source, $event] as $hostile) {
+            $this->assertStringNotContainsString($hostile, $html);
+            $this->assertStringContainsString($e($hostile), $html);
+        }
+        $this->assertSame(1, substr_count($html, '<svg viewBox='));
+        $withoutChart = preg_replace('~<svg viewBox="0 0 600 200"[^>]*>.*?</svg>~s', '', $html);
+        $this->assertDoesNotMatchRegularExpression('~<(?:script|img|svg|b>bold)\b~', $withoutChart);
+        $this->assertMatchesRegularExpression('~<option[^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
+        $this->assertMatchesRegularExpression('~<h[12][^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
+        $this->assertStringContainsString('x:y', $html);
+        $this->assertMatchesRegularExpression('~aria-current="page"[^>]*>7d</a>~', $html);
+        $this->assertSame(1, preg_match('~<pre[^>]*><code[^>]*>(.*?)</code></pre>~s', $html, $match));
+        $helper = $this->container['helper']->footfall;
+        $this->assertSame($helper->tag(['public_id' => $publicId]), html_entity_decode($match[1], ENT_QUOTES));
+
+        $manager->edit();
+        $this->assertStringContainsString('value="'.$e($name).'"', $html);
+        $this->assertStringNotContainsString($name, $html);
+        foreach (['name', 'domain'] as $field) {
+            $this->assertSame(1, preg_match('~<input(?=[^>]*\bname="'.$field.'")[^>]*\bid="([^"]+)"~', $html, $match));
+            $this->assertStringContainsString('<label for="'.$match[1].'"', $html);
+        }
+        $manager->confirm();
+        $this->assertStringContainsString($e($name), $html);
+        $this->assertStringNotContainsString($name, $html);
+    }
+
+    public function testHelpersHandleEmptyAndHostileValues(): void
+    {
+        $helper = $this->container['helper']->footfall;
+        $site = ['public_id' => 'a123456789012345'];
+        $this->assertSame('', $helper->tag($site));
+        $this->assertTrue($this->container['configModel']->save(['application_url' => 'https://kb.example/"a&b///']));
+        $this->container['memoryCache']->flush();
+        $this->assertSame(
+            '<script defer src="https://kb.example/&quot;a&amp;b/plugins/Footfall/Assets/js/footfall.js" data-site="a123456789012345" referrerpolicy="strict-origin"></script>',
+            $helper->tag($site)
+        );
+        $this->assertSame(100, $helper->pct(150, 100));
+        $this->assertSame(0, $helper->pct(100, 0));
+        $this->assertSame(0, $helper->pct(-10, 100));
+        foreach ([[], [['views' => 0, 'visitors' => 0]], array_fill(0, 2, ['views' => 0, 'visitors' => 0])] as $series) {
+            $chart = $helper->chart($series);
+            $this->assertSame(2, substr_count($chart, '<path '));
+            $this->assertStringContainsString('role="img"', $chart);
+            $this->assertStringContainsString('aria-label=', $chart);
+            $this->assertStringNotContainsString('NaN', $chart);
+            $this->assertStringNotContainsString('INF', $chart);
+        }
+    }
+}

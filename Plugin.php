@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Footfall;
 
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\Footfall\Helper\FootfallHelper;
 use Kanboard\Plugin\Footfall\Model\Collector;
 use Kanboard\Plugin\Footfall\Model\Geo\CurlFetcher;
 use Kanboard\Plugin\Footfall\Model\Geo\Installer;
@@ -30,6 +31,24 @@ final class Plugin extends Base
         $this->container['footfallCollector'] = static fn (Container $container): Collector => new Collector($container);
 
         $this->applicationAccessMap->add('FootfallCollectController', 'collect', Role::APP_PUBLIC);
+        $this->projectAccessMap->add('FootfallController', '*', Role::PROJECT_VIEWER);
+        $this->projectAccessMap->add('FootfallSiteController', '*', Role::PROJECT_MANAGER);
+        $this->helper->register('footfall', FootfallHelper::class);
+        $this->hook->on('template:project:dropdown', ['template' => 'Footfall:project/dropdown']);
+        $this->hook->on('kit:modules', static fn (string $controller, ?string $plugin): array =>
+            match ([$controller, $plugin]) {
+                ['FootfallController', 'Footfall'] => ['charts', 'ops'],
+                ['FootfallGeoController', 'Footfall'] => ['settings'],
+                default => [],
+            });
+    }
+
+    public function onStartup()
+    {
+        if (strcasecmp((string) $this->router->getPlugin(), 'Footfall') === 0) {
+            $this->hook->on('template:layout:css', ['template' => 'plugins/Footfall/Assets/css/footfall.css']);
+            $this->hook->on('template:layout:js', ['template' => 'plugins/Footfall/Assets/js/footfall-admin.js']);
+        }
     }
 
     public function getPluginName() { return 'Footfall'; }

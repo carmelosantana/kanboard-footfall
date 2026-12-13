@@ -1,0 +1,142 @@
+<?php
+
+namespace Kanboard\Plugin\Footfall\Controller;
+
+use Kanboard\Controller\BaseController;
+use Kanboard\Core\Controller\AccessForbiddenException;
+
+final class FootfallSiteController extends BaseController
+{
+    public function create(): void
+    {
+        $project = $this->getProject();
+        $this->form($project, [], null);
+    }
+
+    public function save(): void
+    {
+        $project = $this->getProject();
+        $this->requirePost();
+        $values = $this->siteValues();
+        $id = $this->footfallSites->create((int) $project['id'], $values['name'], $values['domain'], time());
+        if ($id === 0) {
+            $this->form($project, $values, null, t('Could not add the site. Check the name, domain, and project site limit.'));
+            return;
+        }
+        $this->flash->success(t('Site added.'));
+        $this->redirectToAnalytics($project, $id);
+    }
+
+    public function edit(): void
+    {
+        $project = $this->getProject();
+        $site = $this->getSite((int) $project['id']);
+        $this->form($project, $site, (int) $site['id']);
+    }
+
+    public function update(): void
+    {
+        $project = $this->getProject();
+        $this->requirePost();
+        $site = $this->getSite((int) $project['id']);
+        $id = (int) $site['id'];
+        $values = $this->siteValues();
+        if (!$this->footfallSites->update((int) $project['id'], $id, $values['name'], $values['domain'])) {
+            $this->form($project, $values, $id, t('Could not update the site. Check the name and domain.'));
+            return;
+        }
+        $this->flash->success(t('Site updated.'));
+        $this->redirectToAnalytics($project, $id);
+    }
+
+    public function toggle(): void
+    {
+        $project = $this->getProject();
+        $this->requirePost();
+        $projectId = (int) $project['id'];
+        $site = $this->getSite($projectId);
+        $id = (int) $site['id'];
+        $enabled = $this->request->getRawValue('enabled') ?? ((int) $site['enabled'] === 1 ? '0' : '1');
+        if (!in_array($enabled, ['0', '1'], true) || !$this->footfallSites->setEnabled($projectId, $id, $enabled === '1')) {
+            throw new AccessForbiddenException();
+        }
+        $this->flash->success($enabled === '1' ? t('Site resumed.') : t('Site paused.'));
+        $this->redirectToAnalytics($project, $id);
+    }
+
+    public function confirm(): void
+    {
+        $project = $this->getProject();
+        $site = $this->getSite((int) $project['id']);
+        $this->response->html($this->helper->layout->project('Footfall:site/remove', [
+            'project' => $project,
+            'site' => $site,
+            'title' => t('Remove site'),
+            'isAjax' => $this->request->isAjax(),
+        ]));
+    }
+
+    public function remove(): void
+    {
+        $project = $this->getProject();
+        $this->requirePost();
+        $projectId = (int) $project['id'];
+        $site = $this->getSite($projectId);
+        if (!$this->footfallSites->remove($projectId, (int) $site['id'])) {
+            throw new AccessForbiddenException();
+        }
+        $this->flash->success(t('Site removed.'));
+        $this->redirectToAnalytics($project);
+    }
+
+    private function requirePost(): void
+    {
+        if (!$this->request->isPost()) {
+            throw new AccessForbiddenException();
+        }
+        $this->checkCSRFForm();
+    }
+
+    private function getSite(int $projectId): array
+    {
+        $id = $this->request->getStringParam('site_id');
+        if ((is_string($id) || is_int($id)) && ctype_digit((string) $id)) {
+            $site = $this->footfallSites->find($projectId, (int) $id);
+            if ($site !== null) {
+                return $site;
+            }
+        }
+        throw new AccessForbiddenException();
+    }
+
+    private function siteValues(): array
+    {
+        $name = $this->request->getRawValue('name');
+        $domain = $this->request->getRawValue('domain');
+        return [
+            'name' => is_string($name) ? $name : '',
+            'domain' => is_string($domain) ? $domain : '',
+        ];
+    }
+
+    private function form(array $project, array $values, ?int $siteId, string $error = ''): void
+    {
+        $this->response->html($this->helper->layout->project('Footfall:site/form', [
+            'project' => $project,
+            'title' => $siteId === null ? t('Add a site') : t('Edit site'),
+            'values' => $values,
+            'siteId' => $siteId,
+            'error' => $error,
+            'isAjax' => $this->request->isAjax(),
+        ]));
+    }
+
+    private function redirectToAnalytics(array $project, ?int $siteId = null): void
+    {
+        $params = ['plugin' => 'Footfall', 'project_id' => $project['id']];
+        if ($siteId !== null) {
+            $params['site_id'] = $siteId;
+        }
+        $this->response->redirect($this->helper->url->to('FootfallController', 'show', $params));
+    }
+}

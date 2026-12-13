@@ -2,6 +2,7 @@
 
 namespace Kanboard\Plugin\Footfall\Test;
 
+use Kanboard\Core\Http\Request;
 use Kanboard\Core\Plugin\SchemaHandler;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Footfall\Model\Sites;
@@ -24,6 +25,15 @@ abstract class FootfallTestCase extends Base
     protected function project(string $name = 'Site'): int
     {
         return $this->container['projectModel']->create(['name' => $name]);
+    }
+
+    protected function pageRequest(array $query, string $method = 'GET', array $post = []): void
+    {
+        $this->container['request'] = new Request($this->container, [
+            'REQUEST_METHOD' => $method,
+            'PHP_SELF' => '/index.php',
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+        ], $query, $post);
     }
 
     protected function geoFixtureDir(): string
