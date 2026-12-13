@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext } from 'node:vm';
 
 const script = readFileSync(new URL('../../Assets/js/footfall.js', import.meta.url), 'utf8');
 const scriptPath = 'plugins/Footfall/Assets/js/footfall.js';
@@ -43,9 +43,11 @@ function loadTracker({ navigator = {}, localStorage = {}, storageThrows = false 
         },
         __FOOTFALL_TEST__: true,
     };
-    runInNewContext(script, sandbox);
+    const context = createContext(sandbox);
+    const include = () => runInContext(script, context);
+    include();
     const { window, history, __footfallTest } = sandbox;
-    return { window, history, location, __footfallTest, calls, listeners };
+    return { window, history, location, __footfallTest, calls, listeners, include };
 }
 
 test('derives the collect URL for root and subdirectory installs', () => {
@@ -82,6 +84,22 @@ test('sends one cookieless POST on load', () => {
     assert.deepEqual(body, {
         s: 'site-id', h: 'site.example', p: '/pricing', r: 'news.example', q: 'newsletter',
     });
+});
+
+test('omits an empty utm_source from the payload', () => {
+    const { payload } = loadTracker().__footfallTest;
+    const page = new URL('https://site.example/pricing?utm_source=');
+    assert.deepEqual({ ...payload('site-id', page, '') }, {
+        s: 'site-id', h: 'site.example', p: '/pricing',
+    });
+});
+
+test('including the tracker twice reports each view once', () => {
+    const { history, calls, include } = loadTracker();
+    include();
+    history.pushState({}, '', '/signup');
+    history.pushState({}, '', '/pricing');
+    assert.deepEqual(calls.map(({ body }) => body.p), ['/pricing', '/signup', '/pricing']);
 });
 
 test('reports views when pushState or popstate changes the path', () => {

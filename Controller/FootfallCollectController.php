@@ -10,7 +10,7 @@ final class FootfallCollectController extends BaseController
     public function collect(): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
-            session_destroy();
+            session_abort();
         }
         header_remove('Set-Cookie');
 
@@ -26,7 +26,7 @@ final class FootfallCollectController extends BaseController
         ] as $key) {
             $value = $this->request->getServerVariable($key);
             // Request returns an empty string for both missing and empty headers.
-            if ($value !== '' || isset($_SERVER[$key])) {
+            if ($value !== '' || filter_has_var(INPUT_SERVER, $key)) {
                 $server[$key] = $value;
             }
         }

@@ -1,6 +1,10 @@
 (() => {
     'use strict';
 
+    if (window.__footfallLoaded) {
+        return;
+    }
+
     function collectUrl(src) {
         const marker = src.indexOf('plugins/Footfall/');
         if (marker === -1) {
@@ -22,7 +26,7 @@
             }
         }
         const source = new URLSearchParams(loc.search).get('utm_source');
-        if (source !== null) {
+        if (source) {
             hit.q = source;
         }
         if (name !== undefined) {
@@ -59,6 +63,7 @@
         if (!url) {
             return;
         }
+        window.__footfallLoaded = true;
 
         function send(name) {
             fetch(url, {

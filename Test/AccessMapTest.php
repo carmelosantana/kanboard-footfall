@@ -30,4 +30,21 @@ final class AccessMapTest extends FootfallTestCase
         }
         $this->assertSame(['collect'], $actions);
     }
+
+    public function testCollectClosesTheSessionWithoutChangingIt(): void
+    {
+        $controller = new ReflectionClass(FootfallCollectController::class);
+        $source = file_get_contents($controller->getFileName());
+        $this->assertStringContainsString('session_abort(', $source);
+        $this->assertStringNotContainsString('session_destroy(', $source);
+        $this->assertStringNotContainsString('session_regenerate_id(', $source);
+    }
+
+    public function testCollectReadsServerVariablesThroughTheRequest(): void
+    {
+        $controller = new ReflectionClass(FootfallCollectController::class);
+        $source = file_get_contents($controller->getFileName());
+        $this->assertStringContainsString('->getServerVariable(', $source);
+        $this->assertStringNotContainsString('$_SERVER', $source);
+    }
 }
