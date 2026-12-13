@@ -1,3 +1,5 @@
+<img src="Assets/img/footfall-logo.svg" alt="" width="64" height="64" align="left">
+
 # Footfall
 
 Website analytics for each Kanboard project, without cookies. Add a site to a project, paste one script tag,
