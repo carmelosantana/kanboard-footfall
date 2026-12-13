@@ -1,0 +1,222 @@
+<?php
+
+namespace Kanboard\Plugin\Footfall\Test;
+
+use Kanboard\Plugin\Footfall\Model\Geo\Lookup;
+use Kanboard\Plugin\Footfall\Model\Ingest;
+
+final class IngestTest extends FootfallTestCase
+{
+    private const NOW = 1797116400;
+    private const IP = '198.51.100.42';
+    private const UA = 'Mozilla/5.0 (X11; Linux x86_64) Firefox/120.0';
+
+    private Ingest $ingest;
+    private int $projectId;
+    private int $siteId;
+    private string $publicId;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->ingest = new Ingest($this->container);
+        $this->projectId = $this->project();
+        $this->siteId = $this->sites->create($this->projectId, 'Site', 'example.com', self::NOW);
+        $this->publicId = $this->sites->find($this->projectId, $this->siteId)['public_id'];
+    }
+
+    public function testStoresOnlyNormalizedViewFields(): void
+    {
+        $this->assertInstanceOf(Ingest::class, $this->container['footfallIngest']);
+        $this->assertInstanceOf(Lookup::class, $this->container['footfallLookup']);
+        $this->assertSame('stored', $this->record(['p' => '/pricing?x=1#top', 'r' => 'News.Example']));
+        $rows = $this->events();
+        $this->assertCount(1, $rows);
+        $row = $rows[0];
+        $this->assertSame('/pricing', $row['path']);
+        $this->assertSame('news.example', $row['source']);
+        $this->assertSame(0, (int) $row['kind']);
+        $this->assertSame('', $row['name']);
+        $this->assertSame('desktop', $row['device']);
+        $this->assertSame('Firefox', $row['browser']);
+        $this->assertSame(20261212, (int) $row['day']);
+        $this->assertSame(self::NOW, (int) $row['ts']);
+    }
+
+    public function testSourcesAndPaths(): void
+    {
+        $path = '/'.str_repeat('界', 100);
+        foreach ([
+            [['q' => 'news-letter', 'r' => 'news.example'], '/pricing', 'utm:news-letter'],
+            [['q' => 'a b', 'r' => 'News.Example'], '/pricing', 'news.example'],
+            [['q' => "news\n"], '/pricing', ''],
+            [['r' => 'WWW.Example.Com'], '/pricing', ''],
+            [['r' => 'https://news.example/path'], '/pricing', ''],
+            [['r' => 'www.news.example'], '/pricing', 'www.news.example'],
+            [['p' => "/a\n\tb\u{0085}c#top?x=1"], '/abc', ''],
+            [['p' => $path], '/'.str_repeat('界', 84), ''],
+        ] as [$fields, $expectedPath, $expectedSource]) {
+            $this->assertSame('stored', $this->record($fields));
+            $row = array_slice($this->events(), -1)[0];
+            $this->assertSame($expectedPath, $row['path']);
+            $this->assertSame($expectedSource, $row['source']);
+            $this->assertLessThanOrEqual(255, strlen($row['path']));
+            $this->assertTrue(mb_check_encoding($row['path'], 'UTF-8'));
+        }
+    }
+
+    public function testRequiresMatchingHostAndOrigin(): void
+    {
+        $this->assertSame('stored', $this->record(['h' => 'WWW.Example.Com'], ['HTTP_ORIGIN' => 'https://www.example.com:8443']));
+        $this->assertSame('domain', $this->record(['h' => 'other.example']));
+        $this->assertSame('domain', $this->record([], ['HTTP_ORIGIN' => 'https://other.example']));
+        $this->assertSame('domain', $this->record([], ['HTTP_ORIGIN' => 'null']));
+        $this->assertSame('domain', $this->record([], ['HTTP_ORIGIN' => 'https://www.example.com']));
+        $this->assertSame('domain', $this->record([], ['HTTP_ORIGIN' => '//example.com']));
+        $this->assertSame('domain', $this->record(['h' => 'example.com:443']));
+        $this->assertSame(6, $this->drops('domain', $this->siteId));
+        $this->assertCount(1, $this->events());
+    }
+
+    public function testRejectsInvalidBodiesAndFields(): void
+    {
+        foreach ([
+            str_repeat(' ', 2049),
+            '['.$this->body().']',
+            '{"s":["x"]}',
+            '{"h":"example.com","p":"/"}',
+            $this->body(['r' => ['news.example']]),
+            $this->body(['q' => null]),
+            $this->body(['n' => false]),
+            $this->body(['p' => "/bad\0path"]),
+            $this->body(['extra' => ['value' => "bad\0"]]),
+            $this->body(["bad\0" => 'value']),
+            str_replace('/pricing', "/bad\xff", $this->body()),
+            str_replace('/pricing', "/bad\0", $this->body()),
+        ] as $body) {
+            $this->assertSame('body', $this->ingest->record($body, ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW));
+        }
+        $this->assertSame(12, $this->drops('body', 0));
+
+        $this->assertSame('body', $this->record(['p' => 'javascript:alert(1)']));
+        $this->assertSame('body', $this->record(['n' => 'sign up!']));
+        $this->assertSame('body', $this->record(['n' => '']));
+        $this->assertSame(3, $this->drops('body', $this->siteId));
+        $this->assertSame([], $this->events());
+
+        $this->assertSame('stored', $this->record(['n' => 'signup']));
+        $row = $this->events()[0];
+        $this->assertSame(1, (int) $row['kind']);
+        $this->assertSame('signup', $row['name']);
+    }
+
+    public function testDropsUnknownAndDisabledSitesBeforeCheckingDomain(): void
+    {
+        $unknownId = str_repeat($this->publicId[0] === 'x' ? 'y' : 'x', 16);
+        $this->assertSame('site', $this->record(['s' => $unknownId, 'h' => 'wrong.example']));
+        $this->assertSame(1, $this->drops('site', 0));
+        $this->assertTrue($this->sites->setEnabled($this->projectId, $this->siteId, false));
+        $this->assertSame('site', $this->record(['h' => 'wrong.example']));
+        $this->assertSame(1, $this->drops('site', $this->siteId));
+        $this->assertSame([], $this->events());
+    }
+
+    public function testPrivacySignalsPrecedeBotsAndFieldValidation(): void
+    {
+        $bot = ['HTTP_USER_AGENT' => 'Googlebot'];
+        $this->assertSame('dnt', $this->record(['p' => 'invalid'], ['HTTP_DNT' => '1'] + $bot));
+        $this->assertSame('dnt', $this->record([], ['HTTP_SEC_GPC' => '1']));
+        $this->assertSame(2, $this->drops('dnt', $this->siteId));
+        $this->assertSame('bot', $this->record(['n' => 'sign up!'], $bot));
+        $this->assertSame('bot', $this->record([], ['HTTP_USER_AGENT' => '']));
+        $this->assertSame(2, $this->drops('bot', $this->siteId));
+        $this->assertSame([], $this->events());
+    }
+
+    public function testSiteRateCap(): void
+    {
+        for ($i = 0; $i < 600; ++$i) {
+            $this->assertSame('stored', $this->record([], [], '2001:db8::'.dechex($i)));
+        }
+        $this->assertSame('rate', $this->record());
+        $this->assertSame(1, $this->drops('rate', $this->siteId));
+        $this->assertCount(600, $this->events());
+    }
+
+    public function testVisitorRateCap(): void
+    {
+        for ($i = 0; $i < 60; ++$i) {
+            $this->assertSame('stored', $this->record());
+        }
+        $this->assertSame('rate', $this->record());
+        $this->assertSame('stored', $this->record([], [], '198.51.100.43'));
+        $this->assertCount(61, $this->events());
+        $this->assertSame(1, $this->drops('rate', $this->siteId));
+        $this->assertSame('stored', $this->record([], [], self::IP, self::NOW + 60));
+    }
+
+    public function testVisitorUsesSiteAndDailySaltWithoutStoringIpOrUserAgent(): void
+    {
+        $visitor = $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW);
+        $this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $visitor);
+        $this->assertSame($visitor, $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 1));
+        $this->assertNotSame($visitor, $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 86400));
+        $other = $this->sites->create($this->projectId, 'Other', 'other.example', self::NOW);
+        $this->assertNotSame($visitor, $this->ingest->visitor($other, self::IP, self::UA, self::NOW));
+
+        $db = $this->container['db'];
+        $salts = $db->table('footfall_salts')->orderBy('day')->findAll();
+        $this->assertCount(2, $salts);
+        $this->assertMatchesRegularExpression('/\A[0-9a-f]{64}\z/', $salts[0]['salt']);
+        $this->assertSame(substr(hash('sha256', $salts[0]['salt'].$this->siteId.self::IP.self::UA), 0, 32), $visitor);
+
+        $this->assertSame('stored', $this->record());
+        $this->assertSame($visitor, $this->events()[0]['visitor']);
+        foreach (['footfall_sites', 'footfall_events', 'footfall_daily', 'footfall_salts', 'footfall_drops', 'footfall_state'] as $table) {
+            foreach ($db->table($table)->findAll() as $row) {
+                foreach ($row as $value) {
+                    $this->assertStringNotContainsString(self::IP, (string) $value);
+                    $this->assertStringNotContainsString(self::UA, (string) $value);
+                }
+            }
+        }
+    }
+
+    public function testHeaderCountrySource(): void
+    {
+        $this->assertSame('stored', $this->record([], ['HTTP_CF_IPCOUNTRY' => 'de']));
+        $this->container['footfallState']->set('geo_source', 'header');
+        foreach ([
+            ['HTTP_CF_IPCOUNTRY' => 'de'],
+            ['HTTP_CF_IPCOUNTRY' => 'XX'],
+            ['HTTP_CF_IPCOUNTRY' => 'T1'],
+            ['HTTP_CF_IPCOUNTRY' => "de\n"],
+            ['HTTP_CF_IPCOUNTRY' => ['de']],
+            ['HTTP_CLOUDFRONT_VIEWER_COUNTRY' => 'fr'],
+        ] as $headers) {
+            $this->assertSame('stored', $this->record([], $headers));
+        }
+        $this->assertSame(['', 'DE', '', '', '', '', 'FR'], array_column($this->events(), 'country'));
+    }
+
+    private function body(array $fields = []): string
+    {
+        return json_encode($fields + ['s' => $this->publicId, 'h' => 'example.com', 'p' => '/pricing'], JSON_THROW_ON_ERROR);
+    }
+
+    private function record(array $fields = [], array $headers = [], string $ip = self::IP, int $now = self::NOW): string
+    {
+        return $this->ingest->record($this->body($fields), $headers + ['HTTP_USER_AGENT' => self::UA], $ip, $now);
+    }
+
+    private function events(): array
+    {
+        return $this->container['db']->table('footfall_events')->orderBy('id')->findAll();
+    }
+
+    private function drops(string $reason, int $siteId): int
+    {
+        return (int) $this->container['db']->table('footfall_drops')
+            ->eq('site_id', $siteId)->eq('day', 20261212)->eq('reason', $reason)->findOneColumn('hits');
+    }
+}

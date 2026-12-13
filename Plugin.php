@@ -3,6 +3,8 @@
 namespace Kanboard\Plugin\Footfall;
 
 use Kanboard\Core\Plugin\Base;
+use Kanboard\Plugin\Footfall\Model\Geo\Lookup;
+use Kanboard\Plugin\Footfall\Model\Ingest;
 use Kanboard\Plugin\Footfall\Model\Sites;
 use Kanboard\Plugin\Footfall\Model\State;
 use Pimple\Container;
@@ -13,6 +15,8 @@ final class Plugin extends Base
     {
         $this->container['footfallState'] = static fn (Container $container): State => new State($container);
         $this->container['footfallSites'] = static fn (Container $container): Sites => new Sites($container);
+        $this->container['footfallLookup'] = static fn (Container $container): Lookup => new Lookup($container);
+        $this->container['footfallIngest'] = static fn (Container $container): Ingest => new Ingest($container);
     }
 
     public function getPluginName() { return 'Footfall'; }

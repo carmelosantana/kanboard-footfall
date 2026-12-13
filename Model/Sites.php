@@ -106,10 +106,15 @@ final class Sites extends Base
             $host = substr($host, 4);
         }
 
-        if ($host === 'localhost' || preg_match('/\A(?=.{1,190}\z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/', $host)) {
-            return $host;
-        }
-        return '';
+        return self::isValidHost($host) ? $host : '';
+    }
+
+    public static function isValidHost(string $host): bool
+    {
+        return $host === 'localhost' || (
+            strlen($host) <= Limits::SOURCE_MAX
+            && preg_match('/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/', $host) === 1
+        );
     }
 
     private function scopedSite(int $projectId, int $siteId): Table
