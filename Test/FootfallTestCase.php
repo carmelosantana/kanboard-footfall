@@ -17,9 +17,32 @@ abstract class FootfallTestCase extends Base
     protected function setUp(): void
     {
         parent::setUp();
-        (new Plugin($this->container))->initialize();
+        $this->initializePlugin();
+        $this->container['footfallGeoDir'] = fn (): string => $this->geoFixtureDir().'/geo';
         (new SchemaHandler($this->container))->loadSchema('Footfall');
         $this->sites = $this->container['footfallSites'];
+    }
+
+    protected function initializePlugin(): void
+    {
+        (new Plugin($this->container))->initialize();
+    }
+
+    protected function pageView(int $siteId, int $ts): void
+    {
+        $this->assertTrue($this->container['db']->table('footfall_events')->insert([
+            'site_id' => $siteId,
+            'ts' => $ts,
+            'day' => (int) gmdate('Ymd', $ts),
+            'visitor' => str_repeat('a', 32),
+            'kind' => 0,
+            'path' => '/article',
+            'name' => '',
+            'source' => '',
+            'device' => 'desktop',
+            'browser' => '',
+            'country' => '',
+        ]));
     }
 
     protected function project(string $name = 'Site'): int

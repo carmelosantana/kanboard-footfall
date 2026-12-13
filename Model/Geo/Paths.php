@@ -42,6 +42,11 @@ final class Paths extends Base
         return $this->dir().'/.lock';
     }
 
+    public function maintenanceLock(): string
+    {
+        return $this->dir().'/.maintain.lock';
+    }
+
     public function previousCopy(): string
     {
         return $this->dir().'/previous.tmp';
@@ -52,13 +57,14 @@ final class Paths extends Base
         return $this->dir().'/rollback.tmp';
     }
 
-    public function prepareLock(): bool
+    public function prepareLock(?string $lock = null): bool
     {
+        $lock ??= $this->lock();
         $dir = $this->dir();
         return !is_link($dir)
             && (is_dir($dir) || @mkdir($dir, 0700, true) || is_dir($dir))
-            && !is_link($this->lock())
-            && (!file_exists($this->lock()) || is_file($this->lock()));
+            && !is_link($lock)
+            && (!file_exists($lock) || is_file($lock));
     }
 
     public function ensure(): bool

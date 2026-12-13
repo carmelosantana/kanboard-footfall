@@ -27,6 +27,10 @@ final class FootfallController extends BaseController
             }
         }
 
+        if ($this->footfallMaintenance->claimPageRun(time())) {
+            $this->footfallMaintenance->run(time() + 2);
+        }
+
         $range = $this->request->getStringParam('range', '7d');
         if (!in_array($range, Stats::RANGES, true)) {
             $range = '7d';

@@ -4,13 +4,17 @@ namespace Kanboard\Plugin\Footfall;
 
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\Footfall\Api\Procedure;
+use Kanboard\Plugin\Footfall\Console\MaintainCommand;
 use Kanboard\Plugin\Footfall\Helper\FootfallHelper;
+use Kanboard\Plugin\Footfall\Model\Access;
 use Kanboard\Plugin\Footfall\Model\Collector;
 use Kanboard\Plugin\Footfall\Model\Geo\CurlFetcher;
 use Kanboard\Plugin\Footfall\Model\Geo\Installer;
 use Kanboard\Plugin\Footfall\Model\Geo\Lookup;
 use Kanboard\Plugin\Footfall\Model\Geo\Paths;
 use Kanboard\Plugin\Footfall\Model\Ingest;
+use Kanboard\Plugin\Footfall\Model\Maintenance;
 use Kanboard\Plugin\Footfall\Model\Sites;
 use Kanboard\Plugin\Footfall\Model\Stats;
 use Kanboard\Plugin\Footfall\Model\State;
@@ -29,6 +33,25 @@ final class Plugin extends Base
         $this->container['footfallLookup'] = static fn (Container $container): Lookup => new Lookup($container);
         $this->container['footfallIngest'] = static fn (Container $container): Ingest => new Ingest($container);
         $this->container['footfallCollector'] = static fn (Container $container): Collector => new Collector($container);
+
+        $this->container['footfallAccess'] = static fn (Container $container): Access => new Access($container);
+        $this->container['footfallMaintenance'] = static fn (Container $container): Maintenance => new Maintenance($container);
+
+        if (isset($this->container['api'])) {
+            $this->api->getProcedureHandler()->withObject(new Procedure($this->container));
+        }
+        if (isset($this->container['cli'])) {
+            $this->container['cli']->add(new MaintainCommand($this->container));
+        }
+
+        $this->hook->on('foreman:jobs', fn (): array => [[
+            'id' => 'footfall.maintain',
+            'plugin' => 'Footfall',
+            'title' => t('Roll up analytics and check the country database'),
+            'interval' => 3600,
+            'budget' => 10,
+            'run' => fn (int $deadline, string $trigger): array => $this->footfallMaintenance->run($deadline),
+        ]]);
 
         $this->applicationAccessMap->add('FootfallCollectController', 'collect', Role::APP_PUBLIC);
         $this->applicationAccessMap->add('FootfallGeoController', '*', Role::APP_ADMIN);

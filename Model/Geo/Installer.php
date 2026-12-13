@@ -172,9 +172,9 @@ final class Installer extends Base
         }, recover: false);
     }
 
-    public function checkForUpdate(bool $force = false): array
+    public function checkForUpdate(bool $force = false, ?int $deadline = null): array
     {
-        $this->locked(function () use ($force): void {
+        $this->locked(function () use ($force, $deadline): void {
             $state = $this->read();
             $active = $this->active();
             $now = $this->now();
@@ -185,8 +185,12 @@ final class Installer extends Base
                 return;
             }
 
+            $budget = $deadline === null ? Limits::GEO_HEAD_SECONDS : $deadline - $now;
+            if ($budget < Limits::GEO_MIN_BUDGET) {
+                return;
+            }
             $url = Sources::urls($active, $now)[0];
-            $head = $this->footfallFetcher->head($url, Limits::GEO_HEAD_SECONDS);
+            $head = $this->footfallFetcher->head($url, min(Limits::GEO_HEAD_SECONDS, $budget));
             $state['checked_at'] = $now;
             if ($head['status'] === 200) {
                 $matchesLive = $head['etag'] === $state['live_etag'] && $head['modified'] === $state['live_modified'];
@@ -244,13 +248,14 @@ final class Installer extends Base
             array_shift($urls);
         }
         foreach ($urls as $index => $url) {
-            if ($deadline - $this->now() < Limits::GEO_MIN_BUDGET) {
+            $budget = $deadline - $this->now();
+            if ($budget < Limits::GEO_MIN_BUDGET) {
                 return;
             }
             if (!Sources::allowed($url)) {
                 break;
             }
-            $head = $fetcher->head($url, Limits::GEO_HEAD_SECONDS);
+            $head = $fetcher->head($url, min(Limits::GEO_HEAD_SECONDS, $budget));
             if ($head['status'] === 404 && isset($urls[$index + 1])) {
                 $state['fallback_for'] = $url;
                 $this->save($state);
@@ -441,10 +446,11 @@ final class Installer extends Base
 
         $hash = @hash_file('sha256', $candidate);
         $checksumUrl = Sources::checksumUrl($state['source']);
-        if ($checksumUrl !== '' && $deadline - $this->now() < Limits::GEO_MIN_BUDGET) {
+        $budget = $deadline - $this->now();
+        if ($checksumUrl !== '' && $budget < Limits::GEO_MIN_BUDGET) {
             return;
         }
-        if ($hash === false || ($checksumUrl !== '' && !$this->matchesChecksum($checksumUrl, $hash))) {
+        if ($hash === false || ($checksumUrl !== '' && !$this->matchesChecksum($checksumUrl, $hash, min(Limits::GEO_HEAD_SECONDS, $budget)))) {
             $this->fail($state, t('Could not verify the country database checksum. Retry the download.'));
             return;
         }
@@ -464,10 +470,10 @@ final class Installer extends Base
         }
     }
 
-    private function matchesChecksum(string $url, string $hash): bool
+    private function matchesChecksum(string $url, string $hash, int $seconds): bool
     {
         $limit = 1024;
-        $response = $this->footfallFetcher->get($url, Limits::GEO_HEAD_SECONDS, $limit);
+        $response = $this->footfallFetcher->get($url, $seconds, $limit);
         return $response['status'] === 200 && strlen($response['body']) <= $limit
             && preg_match('/\A([0-9a-f]{64})(?![0-9a-f])/i', $response['body'], $matches)
             && hash_equals($hash, strtolower($matches[1]));

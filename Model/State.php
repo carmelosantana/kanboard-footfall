@@ -23,14 +23,14 @@ final class State extends Base
         return $this->db->table(self::TABLE)->eq('name', $name)->update(['value' => $value]);
     }
 
-    public function compareAndSet(string $name, string $expected, string $value): bool
+    public function compareAndSet(string $name, string $expected, string $value, string $missing = ''): bool
     {
         $update = $this->db->getConnection()->prepare('UPDATE footfall_state SET value = ? WHERE name = ? AND value = ?');
         $update->execute([$value, $name, $expected]);
         if ($update->rowCount() > 0) {
             return true;
         }
-        if ($expected !== '' && $expected !== $value) {
+        if ($expected !== $missing && $expected !== $value) {
             return false;
         }
 
@@ -40,7 +40,7 @@ final class State extends Base
             return true;
         }
 
-        return $expected === '' && $stored === false && $this->insert($name, $value);
+        return $expected === $missing && $stored === false && $this->insert($name, $value);
     }
 
     private function storedValue(string $name): string|false

@@ -82,6 +82,11 @@ final class Sites extends Base
         return $this->scopedSite($projectId, $siteId)->findOne();
     }
 
+    public function byId(int $siteId): ?array
+    {
+        return $this->db->table(self::TABLE)->eq('id', $siteId)->findOne();
+    }
+
     public function byPublicId(string $publicId): ?array
     {
         if (!preg_match('/\A[a-z0-9]{16}\z/', $publicId)) {

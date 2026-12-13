@@ -11,6 +11,10 @@ final class FootfallGeoController extends BaseController
 {
     public function index(): void
     {
+        if ($this->footfallMaintenance->claimPageRun(time())) {
+            $this->footfallMaintenance->run(time() + 2);
+        }
+
         $this->response->html($this->helper->layout->config('Footfall:geo/index', [
             'title' => t('Footfall'),
             'geo' => $this->helper->footfall->geoStatus($this->footfallInstaller->state()),
