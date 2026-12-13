@@ -3,9 +3,30 @@
 namespace Kanboard\Plugin\Footfall\Helper;
 
 use Kanboard\Core\Base;
+use Kanboard\Plugin\Footfall\Model\Geo\Installer;
 
 final class FootfallHelper extends Base
 {
+    public function geoStatus(array $state): array
+    {
+        $public = array_replace(Installer::PUBLIC_STATE, array_intersect_key($state, Installer::PUBLIC_STATE));
+        $current = array_search($public['step'], Installer::STEPS, true);
+        $mark = match ($public['status']) {
+            'running' => 'now',
+            'failed' => 'fail',
+            default => 'todo',
+        };
+
+        foreach (Installer::STEPS as $index => $step) {
+            $public['steps'][$step] = match (true) {
+                $public['status'] === 'installed', $current !== false && $index < $current => 'done',
+                $index === $current => $mark,
+                default => 'todo',
+            };
+        }
+        return $public;
+    }
+
     public function text(string $value): string
     {
         return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);

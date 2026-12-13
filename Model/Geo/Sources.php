@@ -9,6 +9,16 @@ final class Sources
     private const SAPICS = 'https://github.com/sapics/ip-location-db/releases/download/';
     private const ASSET_HOST = 'release-assets.githubusercontent.com';
 
+    public static function options(): array
+    {
+        return [
+            'dbip' => ['label' => t('DB-IP Country Lite'), 'note' => t('Updated monthly. No account required. CC BY 4.0 with credit beside country tables.')],
+            'sapics' => ['label' => t('sapics user-country'), 'note' => t('Community database with SHA-256 checksums. Public domain (PDDL).')],
+            'header' => ['label' => t('CDN country header only'), 'note' => t('Reads CF-IPCountry or CloudFront-Viewer-Country.')],
+            'off' => ['label' => t('Off'), 'note' => t('Turn off country lookup.')],
+        ];
+    }
+
     public static function urls(string $source, int $now): array
     {
         if ($source === 'sapics') {

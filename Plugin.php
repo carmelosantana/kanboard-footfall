@@ -31,9 +31,11 @@ final class Plugin extends Base
         $this->container['footfallCollector'] = static fn (Container $container): Collector => new Collector($container);
 
         $this->applicationAccessMap->add('FootfallCollectController', 'collect', Role::APP_PUBLIC);
+        $this->applicationAccessMap->add('FootfallGeoController', '*', Role::APP_ADMIN);
         $this->projectAccessMap->add('FootfallController', '*', Role::PROJECT_VIEWER);
         $this->projectAccessMap->add('FootfallSiteController', '*', Role::PROJECT_MANAGER);
         $this->helper->register('footfall', FootfallHelper::class);
+        $this->hook->on('template:config:sidebar', ['template' => 'Footfall:geo/sidebar']);
         $this->hook->on('template:project:dropdown', ['template' => 'Footfall:project/dropdown']);
         $this->hook->on('kit:modules', static fn (string $controller, ?string $plugin): array =>
             match ([$controller, $plugin]) {

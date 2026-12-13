@@ -8,14 +8,21 @@ use RuntimeException;
 
 final class Installer extends Base
 {
-    private const PUBLIC_STATE = [
+    public const STEPS = ['preflight', 'download', 'decompress', 'verify', 'activate'];
+
+    private const STORED_STATE = [
         'status' => 'idle', 'step' => '', 'bytes' => 0, 'total' => 0, 'message' => '',
         'build_epoch' => 0, 'database_type' => '', 'checked_at' => 0, 'installed_at' => 0,
+    ];
+
+    public const PUBLIC_STATE = self::STORED_STATE + [
+        'selected' => 'dbip', 'active' => 'off', 'has_prev' => false, 'has_live' => false,
     ];
 
     private const PRIVATE_STATE = [
         'source' => '', 'url' => '', 'etag' => '', 'modified' => '', 'sha256' => '',
         'activating' => false, 'restart_head' => false, 'fallback_for' => '',
+        'candidate_build_epoch' => null, 'candidate_database_type' => null,
         'live_source' => '', 'live_etag' => '', 'live_modified' => '',
         'prev_source' => '', 'prev_etag' => '', 'prev_modified' => '',
         'skip_etag' => '', 'skip_modified' => '',
@@ -25,7 +32,7 @@ final class Installer extends Base
     public function state(): array
     {
         $paths = $this->footfallGeoPaths;
-        return array_intersect_key($this->read(), self::PUBLIC_STATE) + [
+        return array_intersect_key($this->read(), self::STORED_STATE) + [
             'selected' => $this->selected(),
             'active' => $this->active(),
             'has_prev' => $this->hasFile($paths->prev()),
@@ -33,13 +40,14 @@ final class Installer extends Base
         ];
     }
 
-    public function choose(string $source): bool
+    public function choose(string $source, bool $install = false): bool
     {
         if (!in_array($source, Sources::IDS, true)) {
             return false;
         }
 
-        return $this->locked(function () use ($source): bool {
+        $install = $install && $this->isDatabase($source);
+        return $this->locked(function () use ($source, $install): bool {
             $paths = $this->footfallGeoPaths;
             $state = $this->read();
             if ($state['status'] === 'running' && ($state['source'] !== $source || $source !== $this->selected())) {
@@ -58,16 +66,21 @@ final class Installer extends Base
                 $this->save(array_replace($state, ['status' => 'idle', 'step' => '', 'message' => '']));
             }
             $this->store('geo_source', $source);
+            if ($install) {
+                $this->begin($state, $source);
+            }
             return true;
-        }, false);
+        }, false, ensure: !$install);
     }
 
-    public function start(): array
+    public function start(bool $resume = false): array
     {
-        $this->locked(function (): void {
-            $selected = $this->selected();
-            if ($this->isDatabase($selected)) {
-                $this->begin($this->read(), $selected);
+        $this->locked(function () use ($resume): void {
+            $state = $this->read();
+            $retrying = $resume && $state['status'] === 'failed' && $this->isDatabase($state['source']);
+            $source = $retrying ? $state['source'] : $this->selected();
+            if ($this->isDatabase($source)) {
+                $this->begin($state, $source);
             }
         }, ensure: false);
         return $this->state();
@@ -155,7 +168,7 @@ final class Installer extends Base
             $this->footfallLookup->clearReader();
             $this->store('geo_source', 'off');
             $this->store('geo_active', 'off');
-            $this->save(self::PUBLIC_STATE + self::PRIVATE_STATE);
+            $this->save(self::STORED_STATE + self::PRIVATE_STATE);
         }, recover: false);
     }
 
@@ -204,6 +217,7 @@ final class Installer extends Base
         $this->save(array_replace($state, [
             'status' => 'running', 'step' => 'preflight', 'source' => $source,
             'sha256' => '', 'message' => '', 'activating' => false, 'restart_head' => false, 'fallback_for' => '',
+            'candidate_build_epoch' => null, 'candidate_database_type' => null,
             'skip_etag' => '', 'skip_modified' => '',
         ]));
     }
@@ -437,7 +451,7 @@ final class Installer extends Base
 
         $this->save(array_replace($state, [
             'step' => 'activate', 'sha256' => $hash, 'activating' => false,
-            'build_epoch' => $metadata['build_epoch'], 'database_type' => $metadata['database_type'],
+            'candidate_build_epoch' => $metadata['build_epoch'], 'candidate_database_type' => $metadata['database_type'],
         ]));
     }
 
@@ -525,6 +539,9 @@ final class Installer extends Base
         $this->save(array_replace($this->resetBackoff($state), [
             'status' => 'installed', 'step' => '', 'message' => '', 'activating' => false,
             'installed_at' => $now, 'checked_at' => $now, 'live_source' => $state['source'],
+            'build_epoch' => $state['candidate_build_epoch'] ?? $state['build_epoch'],
+            'database_type' => $state['candidate_database_type'] ?? $state['database_type'],
+            'candidate_build_epoch' => null, 'candidate_database_type' => null,
             'live_etag' => $state['etag'], 'live_modified' => $state['modified'],
         ]));
     }
@@ -594,7 +611,7 @@ final class Installer extends Base
     private function read(): array
     {
         $data = json_decode($this->footfallState->get('geo_state'), true);
-        return array_replace(self::PUBLIC_STATE + self::PRIVATE_STATE, is_array($data) ? $data : []);
+        return array_replace(self::STORED_STATE + self::PRIVATE_STATE, is_array($data) ? $data : []);
     }
 
     private function save(array $state): void
