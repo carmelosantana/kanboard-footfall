@@ -11,6 +11,7 @@ use KanboardTests\units\Base;
 abstract class FootfallTestCase extends Base
 {
     protected Sites $sites;
+    private ?string $geoFixture = null;
 
     protected function setUp(): void
     {
@@ -23,6 +24,32 @@ abstract class FootfallTestCase extends Base
     protected function project(string $name = 'Site'): int
     {
         return $this->container['projectModel']->create(['name' => $name]);
+    }
+
+    protected function geoFixtureDir(): string
+    {
+        $this->geoFixture = sys_get_temp_dir().'/footfall-'.bin2hex(random_bytes(8));
+        $this->assertTrue(mkdir($this->geoFixture, 0700));
+        return $this->geoFixture;
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->geoFixture !== null) {
+            $files = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($this->geoFixture, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::CHILD_FIRST
+            );
+            foreach ($files as $file) {
+                if (!$file->isLink() && $file->isDir()) {
+                    rmdir($file->getPathname());
+                } else {
+                    unlink($file->getPathname());
+                }
+            }
+            rmdir($this->geoFixture);
+        }
+        parent::tearDown();
     }
 
     protected function login(string $name, string $role = Role::APP_USER): int

@@ -185,7 +185,7 @@ final class IngestTest extends FootfallTestCase
     public function testHeaderCountrySource(): void
     {
         $this->assertSame('stored', $this->record([], ['HTTP_CF_IPCOUNTRY' => 'de']));
-        $this->container['footfallState']->set('geo_source', 'header');
+        $this->container['footfallState']->set('geo_active', 'header');
         foreach ([
             ['HTTP_CF_IPCOUNTRY' => 'de'],
             ['HTTP_CF_IPCOUNTRY' => 'XX'],

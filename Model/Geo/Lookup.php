@@ -7,10 +7,24 @@ use Throwable;
 
 final class Lookup extends Base
 {
-    public function country(string $ip, array $server): string
+    private ?MmdbReader $reader = null;
+
+    public function country(string $ip, array $server = []): string
     {
         try {
-            if ($this->footfallState->get('geo_source', 'off') !== 'header') {
+            $source = $this->footfallState->get('geo_active', 'off');
+            if ($source === 'dbip' || $source === 'sapics') {
+                if ($this->reader === null) {
+                    $paths = $this->footfallGeoPaths;
+                    $file = $paths->live();
+                    if (is_link($paths->dir()) || is_link($file) || !is_file($file)) {
+                        return '';
+                    }
+                    $this->reader = new MmdbReader($file);
+                }
+                return $this->reader->country($ip);
+            }
+            if ($source !== 'header') {
                 return '';
             }
 
