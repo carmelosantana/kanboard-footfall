@@ -13,7 +13,7 @@
                 <tbody>
                     <?php foreach ($rows as $row): ?>
                         <tr>
-                            <th scope="row" class="footfall-bar" style="--pct:<?= $this->footfall->pct($row['views'], $max) ?>%"><?= $this->text->e($row['label']) ?></th>
+                            <th scope="row" class="footfall-bar" style="--pct:<?= $this->footfall->pct($row['views'], $max) ?>%"><?= $this->footfall->text($row['label']) ?></th>
                             <td class="footfall-num"><?= number_format($row['views']) ?></td>
                         </tr>
                     <?php endforeach ?>

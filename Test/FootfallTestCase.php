@@ -27,13 +27,12 @@ abstract class FootfallTestCase extends Base
         return $this->container['projectModel']->create(['name' => $name]);
     }
 
-    protected function pageRequest(array $query, string $method = 'GET', array $post = []): void
+    protected function pageRequest(array $query, string $method = 'GET', array $post = [], bool $ajax = true): void
     {
         $this->container['request'] = new Request($this->container, [
             'REQUEST_METHOD' => $method,
             'PHP_SELF' => '/index.php',
-            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
-        ], $query, $post);
+        ] + ($ajax ? ['HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest'] : []), $query, $post);
     }
 
     protected function geoFixtureDir(): string

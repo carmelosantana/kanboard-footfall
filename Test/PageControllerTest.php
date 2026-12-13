@@ -10,6 +10,31 @@ use Kanboard\Plugin\Footfall\Controller\FootfallSiteController;
 
 final class PageControllerTest extends FootfallTestCase
 {
+    public function testShowRendersOnePageTitleAndTheSitePickerInTheFullProjectLayout(): void
+    {
+        $project = $this->project('Analytics project');
+        $site = $this->sites->create($project, 'Example', 'example.com', time());
+        $this->member($project, $this->login('viewer'), Role::PROJECT_VIEWER);
+        $this->pageRequest([
+            'controller' => 'FootfallController',
+            'action' => 'show',
+            'plugin' => 'Footfall',
+            'project_id' => $project,
+            'site_id' => $site,
+        ], ajax: false);
+
+        $response = $this->createMock(Response::class);
+        $this->container['response'] = $response;
+        $response->expects($this->once())->method('html')->willReturnCallback(function (string $html): void {
+            $this->assertMatchesRegularExpression('~<title>\s*Analytics project &gt; Analytics\s*</title>~', $html);
+            $this->assertStringContainsString('class="sidebar"', $html);
+            $this->assertStringContainsString('<select id="footfall-site-picker" name="site_id">', $html);
+            $this->assertSame(1, preg_match_all('~<h1\b~', $html));
+            $this->assertStringContainsString('<label class="footfall-visually-hidden" for="footfall-site-picker">Site</label>', $html);
+        });
+        (new FootfallController($this->container))->show();
+    }
+
     public function testProjectAccessMapsAndSiteScoping(): void
     {
         $page = new FootfallController($this->container);

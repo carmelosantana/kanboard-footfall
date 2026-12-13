@@ -38,7 +38,7 @@ final class TemplateTest extends FootfallTestCase
             'kind' => 0, 'path' => '/', 'source' => $source, 'device' => 'desktop',
             'browser' => 'Firefox', 'country' => 'US', 'name' => '',
         ]));
-        foreach (['total' => '', 'event' => $event] as $dim => $label) {
+        foreach (['total' => '', 'event' => $event, 'path' => '/a&lt;b'] as $dim => $label) {
             $this->assertTrue($db->table('footfall_daily')->insert([
                 'site_id' => $site, 'day' => (int) gmdate('Ymd', $now - 86400), 'dim' => $dim, 'label' => $label,
                 'views' => 1, 'visitors' => 1, 'bounces' => 1, 'seconds' => 0,
@@ -72,6 +72,7 @@ final class TemplateTest extends FootfallTestCase
         $this->assertMatchesRegularExpression('~<option[^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
         $this->assertMatchesRegularExpression('~<h[12][^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
         $this->assertStringContainsString('x:y', $html);
+        $this->assertStringContainsString('/a&amp;lt;b', $html);
         $this->assertMatchesRegularExpression('~aria-current="page"[^>]*>7d</a>~', $html);
         $this->assertSame(1, preg_match('~<pre[^>]*><code[^>]*>(.*?)</code></pre>~s', $html, $match));
         $helper = $this->container['helper']->footfall;
@@ -84,9 +85,40 @@ final class TemplateTest extends FootfallTestCase
             $this->assertSame(1, preg_match('~<input(?=[^>]*\bname="'.$field.'")[^>]*\bid="([^"]+)"~', $html, $match));
             $this->assertStringContainsString('<label for="'.$match[1].'"', $html);
         }
-        $manager->confirm();
-        $this->assertStringContainsString($e($name), $html);
-        $this->assertStringNotContainsString($name, $html);
+    }
+
+    public function testSetupInstructionsRenderMarkupAroundEscapedText(): void
+    {
+        $this->assertTrue($this->container['configModel']->save(['application_url' => 'https://kb.example/']));
+        $this->container['memoryCache']->flush();
+        $html = $this->container['template']->render('Footfall:analytics/setup', [
+            'site' => ['domain' => 'example.com/<team>&lt;', 'public_id' => 'a123456789012345'],
+        ]);
+
+        $this->assertStringContainsString('<code>&lt;/head&gt;</code>', $html);
+        $this->assertStringContainsString('<strong>example.com/&lt;team&gt;&amp;lt;</strong>', $html);
+        $this->assertStringContainsString("<code>footfall('signup')</code>", $html);
+        $this->assertStringContainsString('<code>data-footfall-event="signup"</code>', $html);
+        $this->assertStringNotContainsString('&lt;strong&gt;', $html);
+        $this->assertStringNotContainsString('&lt;code&gt;', $html);
+    }
+
+    public function testRemoveConfirmationEmphasizesTheEscapedSiteName(): void
+    {
+        $project = $this->project();
+        $site = $this->sites->create($project, '<b>bold</b> &lt;', 'example.com', time());
+        $this->member($project, $this->login('manager'), Role::PROJECT_MANAGER);
+        $this->pageRequest(['project_id' => $project, 'site_id' => $site]);
+
+        $response = $this->createMock(Response::class);
+        $this->container['response'] = $response;
+        $response->expects($this->once())->method('html')->willReturnCallback(function (string $html): void {
+            $this->assertStringContainsString('<strong>&lt;b&gt;bold&lt;/b&gt; &amp;lt;</strong>', $html);
+            $this->assertStringNotContainsString('<b>bold</b>', $html);
+            $this->assertStringNotContainsString('&lt;strong&gt;', $html);
+            $this->assertStringNotContainsString('&lt;code&gt;', $html);
+        });
+        (new FootfallSiteController($this->container))->confirm();
     }
 
     public function testHelpersHandleEmptyAndHostileValues(): void

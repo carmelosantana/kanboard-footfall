@@ -5,6 +5,7 @@
 }
 
 .footfall-header,
+.footfall-header form,
 .footfall-actions,
 .footfall-actions form,
 .footfall [data-slot="segmented"],
@@ -27,16 +28,28 @@
     margin-block: 1rem;
 }
 
+.footfall-header form,
 .footfall-actions form {
     min-width: 0;
     max-width: 100%;
 }
 
-.footfall-actions select,
+.footfall-header select,
 .footfall-site-form input {
     box-sizing: border-box;
     min-width: 0;
     max-width: 100%;
+}
+
+.footfall-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
 .footfall [data-slot="segmented"] {

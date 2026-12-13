@@ -4,14 +4,13 @@ use Kanboard\Plugin\Footfall\Model\Stats;
 $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
 ?>
 <section class="footfall">
-    <h1><?= t('Analytics') ?></h1>
     <?php if ($site === null): ?>
         <?= $this->render('Footfall:analytics/empty', compact('project', 'canManage')) ?>
     <?php else: ?>
         <?php $siteRoute = $projectRoute + ['site_id' => $site['id']]; ?>
         <div class="footfall-header">
             <div>
-                <h2><?= $this->text->e($site['name']) ?></h2>
+                <h2><?= $this->footfall->text($site['name']) ?></h2>
                 <span data-slot="status" data-state="<?= $hasData ? 'running' : 'waiting' ?>">
                     <span><?= $hasData ? t('Receiving') : t('No data yet') ?></span>
                 </span>
@@ -19,6 +18,20 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
                     <span><?= t('Paused') ?></span>
                 <?php endif ?>
             </div>
+            <form method="get" action="<?= $this->text->e($this->url->dir()) ?>">
+                <input type="hidden" name="controller" value="FootfallController">
+                <input type="hidden" name="action" value="show">
+                <input type="hidden" name="plugin" value="Footfall">
+                <input type="hidden" name="project_id" value="<?= (int) $project['id'] ?>">
+                <input type="hidden" name="range" value="<?= $range ?>">
+                <label class="footfall-visually-hidden" for="footfall-site-picker"><?= t('Site') ?></label>
+                <select id="footfall-site-picker" name="site_id">
+                    <?php foreach ($sites as $option): ?>
+                        <option value="<?= (int) $option['id'] ?>"<?= $option['id'] === $site['id'] ? ' selected' : '' ?>><?= $this->footfall->text($option['name']) ?> · <?= $this->footfall->text($option['domain']) ?></option>
+                    <?php endforeach ?>
+                </select>
+                <button class="btn" type="submit"><?= t('Show') ?></button>
+            </form>
             <div data-slot="segmented" role="group" aria-label="<?= $this->text->e(t('Date range')) ?>">
                 <?php foreach (Stats::RANGES as $option): ?>
                     <a href="<?= $this->url->href('FootfallController', 'show', $siteRoute + ['range' => $option]) ?>"<?= $option === $range ? ' aria-current="page"' : '' ?>><?= $option ?></a>
@@ -26,22 +39,8 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
             </div>
         </div>
 
-        <div class="footfall-actions">
-            <form method="get" action="<?= $this->text->e($this->url->dir()) ?>">
-                <input type="hidden" name="controller" value="FootfallController">
-                <input type="hidden" name="action" value="show">
-                <input type="hidden" name="plugin" value="Footfall">
-                <input type="hidden" name="project_id" value="<?= (int) $project['id'] ?>">
-                <input type="hidden" name="range" value="<?= $range ?>">
-                <label for="footfall-site-picker"><?= t('Site') ?></label>
-                <select id="footfall-site-picker" name="site_id">
-                    <?php foreach ($sites as $option): ?>
-                        <option value="<?= (int) $option['id'] ?>"<?= $option['id'] === $site['id'] ? ' selected' : '' ?>><?= $this->text->e($option['name']) ?> · <?= $this->text->e($option['domain']) ?></option>
-                    <?php endforeach ?>
-                </select>
-                <button class="btn" type="submit"><?= t('Show') ?></button>
-            </form>
-            <?php if ($canManage): ?>
+        <?php if ($canManage): ?>
+            <div class="footfall-actions">
                 <?= $this->modal->small('plus', t('Add a site'), 'FootfallSiteController', 'create', $projectRoute) ?>
                 <?= $this->modal->small('edit', t('Edit site'), 'FootfallSiteController', 'edit', $siteRoute) ?>
                 <form method="post" action="<?= $this->url->href('FootfallSiteController', 'toggle', $siteRoute) ?>">
@@ -50,8 +49,8 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
                     <button class="btn" type="submit"><?= (int) $site['enabled'] === 1 ? t('Pause') : t('Resume') ?></button>
                 </form>
                 <?= $this->modal->small('trash', t('Remove site'), 'FootfallSiteController', 'confirm', $siteRoute) ?>
-            <?php endif ?>
-        </div>
+            </div>
+        <?php endif ?>
 
         <?php if ($hasData): ?>
             <?php
@@ -87,7 +86,7 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
                             <tbody>
                                 <?php foreach ($series as $row): ?>
                                     <tr>
-                                        <th scope="row"><?= $this->text->e($row['label']) ?></th>
+                                        <th scope="row"><?= $this->footfall->text($row['label']) ?></th>
                                         <td class="footfall-num"><?= number_format($row['views']) ?></td>
                                         <td class="footfall-num"><?= number_format($row['visitors']) ?></td>
                                     </tr>
@@ -121,7 +120,7 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
             <p><?= t('Days are UTC.') ?></p>
         <?php else: ?>
             <div data-slot="callout" data-tone="info">
-                <strong><?= t('Waiting for the first view from %s', $this->text->e($site['domain'])) ?></strong>
+                <strong><?= t('Waiting for the first view from') ?> <?= $this->footfall->text($site['domain']) ?></strong>
                 <p><?= t('Add the tag to your site, then open a page on that site.') ?></p>
             </div>
         <?php endif ?>

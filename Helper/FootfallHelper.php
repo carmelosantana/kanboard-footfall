@@ -6,6 +6,11 @@ use Kanboard\Core\Base;
 
 final class FootfallHelper extends Base
 {
+    public function text(string $value): string
+    {
+        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
+    }
+
     public function tag(array $site): string
     {
         $url = rtrim(trim($this->configModel->get('application_url')), '/');
@@ -13,8 +18,8 @@ final class FootfallHelper extends Base
             return '';
         }
 
-        $src = $this->helper->text->e($url.'/plugins/Footfall/Assets/js/footfall.js');
-        $id = $this->helper->text->e($site['public_id']);
+        $src = $this->text($url.'/plugins/Footfall/Assets/js/footfall.js');
+        $id = $this->text($site['public_id']);
         return '<script defer src="'.$src.'" data-site="'.$id.'" referrerpolicy="strict-origin"></script>';
     }
 

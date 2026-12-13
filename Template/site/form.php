@@ -14,9 +14,9 @@ if ($siteId !== null) {
     <form method="post" action="<?= $this->url->href('FootfallSiteController', $action, $params) ?>">
         <?= $this->form->csrf() ?>
         <label for="footfall-site-name"><?= t('Name') ?></label>
-        <input type="text" name="name" id="footfall-site-name" required value="<?= $this->text->e(str_replace('&', '&amp;', $values['name'] ?? '')) ?>">
+        <input type="text" name="name" id="footfall-site-name" required value="<?= $this->footfall->text($values['name'] ?? '') ?>">
         <label for="footfall-site-domain"><?= t('Domain') ?></label>
-        <input type="text" name="domain" id="footfall-site-domain" required value="<?= $this->text->e(str_replace('&', '&amp;', $values['domain'] ?? '')) ?>">
+        <input type="text" name="domain" id="footfall-site-domain" required value="<?= $this->footfall->text($values['domain'] ?? '') ?>">
         <?php if ($isAjax): ?>
             <?= $this->modal->submitButtons() ?>
         <?php else: ?>

@@ -1,7 +1,7 @@
 <?php $params = ['plugin' => 'Footfall', 'project_id' => $project['id'], 'site_id' => $site['id']]; ?>
 <div class="footfall-site-form">
     <h2><?= t('Remove site') ?></h2>
-    <p><?= t('Remove %s and delete its analytics data?', '<strong>'.$this->text->e($site['name']).'</strong>') ?></p>
+    <p><?= t('Remove') ?> <strong><?= $this->footfall->text($site['name']) ?></strong> <?= t('and delete its analytics data?') ?></p>
     <form method="post" action="<?= $this->url->href('FootfallSiteController', 'remove', $params) ?>">
         <?= $this->form->csrf() ?>
         <?php if ($isAjax): ?>
