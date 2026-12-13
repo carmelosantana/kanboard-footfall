@@ -26,6 +26,9 @@ final class PathsTest extends FootfallTestCase
         $paths = $this->container['footfallGeoPaths'];
         $parent = DATA_DIR.'/footfall';
         $this->assertSame($parent.'/geo', $paths->dir());
+        if (!is_writable(DATA_DIR) || file_exists($parent) || is_link($parent)) {
+            $this->markTestSkipped('The data directory is read-only or already holds a footfall folder.');
+        }
         $this->assertTrue(symlink($target, $parent));
         try {
             $this->assertFalse($paths->ensure());
