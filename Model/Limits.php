@@ -12,6 +12,7 @@ final class Limits
     public const VISITOR_PER_MINUTE = 60;
     public const SITES_PER_PROJECT = 20;
     public const RAW_DAYS = 30;
+    public const DROP_DAYS = 90;
     public const ROLLUP_GRACE = 3600;
     public const TOP_LABELS = 200;
     public const TOP_SHOWN = 10;
