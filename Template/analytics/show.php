@@ -54,12 +54,11 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
 
         <?php if ($hasData): ?>
             <?php
-            $seconds = $totals['visit_seconds'];
             $tiles = [
                 [t('Visitors'), number_format($totals['visitors'])],
                 [t('Page views'), number_format($totals['views'])],
                 [t('Bounce rate'), $totals['visitors'] ? t('%s%%', number_format($totals['bounce_rate'])) : '—'],
-                [t('Visit time'), $totals['visitors'] ? t('%dm %ds', intdiv($seconds, 60), $seconds % 60) : '—'],
+                [t('Visit time'), $totals['visitors'] ? $this->footfall->duration($totals['visit_seconds']) : '—'],
             ];
             ?>
             <div class="footfall-tiles">
@@ -73,7 +72,7 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
                     <li data-chart-color="--chart-1"><?= t('Page views') ?></li>
                     <li data-chart-color="--chart-2"><?= t('Visitors') ?></li>
                 </ul>
-                <div data-slot="line-chart"><?= $this->footfall->chart($series) ?></div>
+                <div class="footfall-chart"><?= $this->footfall->chart($series) ?></div>
                 <details>
                     <summary><?= t('Show as table') ?></summary>
                     <div data-slot="data-table">
@@ -101,7 +100,8 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
             $headings = [
                 'path' => [t('Pages'), t('Path')],
                 'source' => [t('Sources'), t('Referrer')],
-                'device' => [t('Devices'), t('Device and browser')],
+                'device' => [t('Devices'), t('Device')],
+                'browser' => [t('Browsers'), t('Browser')],
                 'country' => [t('Countries'), t('Country')],
                 'event' => [t('Events'), t('Name')],
             ];

@@ -40,7 +40,7 @@ $liveActions['remove'] = t('Remove');
                         <strong><?= $e($option['label']) ?></strong>
                         <small><?= $e($option['note']) ?></small>
                         <?php if ($id === 'header'): ?>
-                            <small class="footfall-geo-warning"><?= t('Only safe when this server accepts traffic solely through the CDN.') ?></small>
+                            <small class="footfall-geo-warning" data-slot="callout" data-tone="warning"><?= t('Only safe when this server accepts traffic solely through the CDN.') ?></small>
                         <?php endif ?>
                     </span>
                 </label>

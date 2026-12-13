@@ -40,7 +40,7 @@ abstract class FootfallTestCase extends Base
             'name' => '',
             'source' => '',
             'device' => 'desktop',
-            'browser' => '',
+            'browser' => 'Firefox',
             'country' => '',
         ]));
     }

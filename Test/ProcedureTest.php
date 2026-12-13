@@ -45,7 +45,10 @@ final class ProcedureTest extends FootfallTestCase
         $this->assertSame(1, $stats['totals']['views']);
         $this->assertSame(1, array_sum(array_column($stats['series'], 'views')));
         $this->assertSame([['label' => '/article', 'views' => 1, 'visitors' => 1]], $top['rows']);
-        $this->assertPrivateKeysAbsent([$sites, $stats, $top]);
+        $browser = $handler->executeProcedure('getFootfallTop', ['site_id' => $site, 'dimension' => 'browser']);
+        $this->assertSame('browser', $browser['dimension']);
+        $this->assertSame([['label' => 'Firefox', 'views' => 1, 'visitors' => 1]], $browser['rows']);
+        $this->assertPrivateKeysAbsent([$sites, $stats, $top, $browser]);
     }
 
     public function testGroupMemberAndAdministratorHaveCoreProjectAccess(): void

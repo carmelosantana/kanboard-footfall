@@ -67,6 +67,11 @@ final class TemplateTest extends FootfallTestCase
             $this->assertStringContainsString($e($hostile), $html);
         }
         $this->assertSame(1, substr_count($html, '<svg viewBox='));
+        $this->assertStringNotContainsString('data-slot="line-chart"', $html);
+        $this->assertSame(1, preg_match('~<div class="footfall-chart">(<svg\b.*?</svg>)</div>~s', $html, $chart));
+        $this->assertSame(2, substr_count($chart[1], '<path '));
+        $this->assertMatchesRegularExpression('~<h[23]>Devices</h[23]>.*?<th scope="col">Device</th>.*?desktop~s', $html);
+        $this->assertMatchesRegularExpression('~<h[23]>Browsers</h[23]>.*?<th scope="col">Browser</th>.*?Firefox~s', $html);
         $withoutChart = preg_replace('~<svg viewBox="0 0 600 200"[^>]*>.*?</svg>~s', '', $html);
         $this->assertDoesNotMatchRegularExpression('~<(?:script|img|svg|b>bold)\b~', $withoutChart);
         $this->assertMatchesRegularExpression('~<option[^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
@@ -119,6 +124,14 @@ final class TemplateTest extends FootfallTestCase
             $this->assertStringNotContainsString('&lt;code&gt;', $html);
         });
         (new FootfallSiteController($this->container))->confirm();
+    }
+
+    public function testVisitDurationChangesUnitsAtOneHour(): void
+    {
+        $helper = $this->container['helper']->footfall;
+        foreach ([59 => '0m 59s', 102 => '1m 42s', 3600 => '1h 0m', 15343 => '4h 15m'] as $seconds => $expected) {
+            $this->assertSame($expected, $helper->duration($seconds));
+        }
     }
 
     public function testHelpersHandleEmptyAndHostileValues(): void

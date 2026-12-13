@@ -52,7 +52,7 @@ final class StatsTest extends FootfallTestCase
         $this->assertSame($series, $this->stats->series($this->site, '7d', $now));
         $this->assertSame($paths, $this->stats->top($this->site, '7d', 'path', $now));
         $this->assertSame([$paths[0]], $this->stats->top($this->site, '7d', 'path', $now, 1));
-        foreach (['source' => '(direct)', 'country' => '(unknown)', 'device' => 'desktop'] as $dim => $label) {
+        foreach (['source' => '(direct)', 'country' => '(unknown)', 'device' => 'desktop', 'browser' => 'Firefox'] as $dim => $label) {
             $this->assertSame([['label' => $label, 'views' => 5, 'visitors' => 3]], $this->stats->top($this->site, '7d', $dim, $now));
         }
         $this->assertSame([['label' => 'signup', 'views' => 1, 'visitors' => 1]], $this->stats->top($this->site, '7d', 'event', $now));
@@ -64,6 +64,11 @@ final class StatsTest extends FootfallTestCase
         $this->assertSame($paths, $this->stats->top($this->site, '7d', 'path', $now));
 
         $rows = $this->daily(20261212);
+        $this->assertContains('browser', array_column($rows, 'dim'));
+        $browsers = [['label' => 'Firefox', 'views' => 5, 'visitors' => 3]];
+        $this->assertSame($browsers, $this->stats->top($this->site, '7d', 'browser', $now));
+        $this->container['db']->table('footfall_daily')->eq('site_id', $this->site)->eq('day', 20261212)->eq('dim', 'browser')->remove();
+        $this->assertSame($browsers, $this->stats->top($this->site, '7d', 'browser', $now));
         $this->assertTrue($this->stats->rollupDay($this->site, 20261212));
         $this->assertSame($rows, $this->daily(20261212));
     }
@@ -118,6 +123,7 @@ final class StatsTest extends FootfallTestCase
         $this->assertTrue($this->stats->rollupDay($this->site, 20261112));
         $rows = $this->daily(20261112);
         $db = $this->container['db'];
+        $db->table('footfall_daily')->eq('site_id', $this->site)->eq('day', 20261112)->eq('dim', 'browser')->remove();
         $deletedSite = $this->sites->create($this->project('Deleted'), 'Deleted', 'deleted.example.com', 0);
         $this->assertTrue($db->table('footfall_sites')->eq('id', $deletedSite)->remove());
         foreach ([20261212, 20261213] as $day) {
@@ -169,7 +175,7 @@ final class StatsTest extends FootfallTestCase
     public function testUnknownDimensionThrows(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->stats->top($this->site, '7d', 'browser', 0);
+        $this->stats->top($this->site, '7d', 'unknown', 0);
     }
 
     private function hit(int $siteId, int $ts, int $visitor, string $path, string $name = ''): void
@@ -184,7 +190,7 @@ final class StatsTest extends FootfallTestCase
             'name' => $name,
             'source' => '',
             'device' => 'desktop',
-            'browser' => '',
+            'browser' => 'Firefox',
             'country' => '',
         ]));
     }

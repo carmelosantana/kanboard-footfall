@@ -26,7 +26,7 @@ final class MaintenanceTest extends FootfallTestCase
 
         $result = $this->container['footfallMaintenance']->run(time() + 10);
 
-        $this->assertSame(['status' => 'done', 'summary' => 'Rolled 1 site-days and pruned 1 site-days.'], $result);
+        $this->assertSame(['status' => 'done', 'summary' => 'Rolled 1 site-days and pruned 1 site-days; country database: not installed'], $result);
         $this->assertTrue($this->container['footfallStats']->isRolled($site, $day));
         $this->assertFalse($db->table('footfall_events')->eq('site_id', $site)->exists());
         $this->assertFalse($db->table('footfall_salts')->eq('day', $day)->exists());
@@ -50,14 +50,21 @@ final class MaintenanceTest extends FootfallTestCase
         $this->container['footfallClock'] = $this->container->protect(static fn (): int => $now);
 
         $maintenance = $this->container['footfallMaintenance'];
-        $this->assertSame('more', $maintenance->run(time() + Limits::GEO_MIN_BUDGET)['status']);
+        $result = $maintenance->run($now);
+        $this->assertStringEndsWith('; country database: checking', $result['summary']);
+        $this->assertSame([], $fetcher->calls);
+        $result = $maintenance->run(time() + Limits::GEO_MIN_BUDGET);
+        $this->assertSame('more', $result['status']);
+        $this->assertStringEndsWith('; country database: installing (preflight)', $result['summary']);
         $this->assertSame('running', $this->container['footfallInstaller']->state()['status']);
         $this->assertSame(['head'], array_column($fetcher->calls, 'method'));
         $this->assertTrue($maintenance->claimPageRun($now));
         $this->assertFalse($maintenance->claimPageRun($now + 600));
         $this->assertTrue($maintenance->claimPageRun($now + 601));
 
-        $this->assertSame('done', $maintenance->run(time() + 10)['status']);
+        $result = $maintenance->run(time() + 10);
+        $this->assertSame('done', $result['status']);
+        $this->assertStringEndsWith('; country database: up to date', $result['summary']);
         $this->assertContains('download', array_column($fetcher->calls, 'method'));
         $this->assertSame('installed', $this->container['footfallInstaller']->state()['status']);
     }
@@ -88,6 +95,26 @@ final class MaintenanceTest extends FootfallTestCase
         $this->assertSame(1, $this->container['footfallStats']->calls);
     }
 
+    public function testMaintenanceReportsCheckingWhenAValidatorCheckWillBeRetried(): void
+    {
+        $now = time();
+        $this->container['footfallClock'] = $this->container->protect(static fn (): int => $now);
+        $paths = $this->container['footfallGeoPaths'];
+        $this->assertTrue($paths->ensure());
+        MmdbBuilder::write($paths->live(), ['8.8.8.0/24' => 'US']);
+        $state = $this->container['footfallState'];
+        $state->set('geo_active', 'dbip');
+        $state->set('geo_state', json_encode(['status' => 'installed']));
+        $fetcher = new FakeFetcher();
+        $fetcher->statuses['head'][Sources::urls('dbip', $now)[0]] = 500;
+        $this->container['footfallFetcher'] = $fetcher;
+
+        $result = $this->container['footfallMaintenance']->run($now + 10);
+
+        $this->assertSame(['head'], array_column($fetcher->calls, 'method'));
+        $this->assertStringEndsWith('; country database: checking', $result['summary']);
+    }
+
     public function testForemanAndCliRunMaintenance(): void
     {
         $jobs = [];
@@ -108,10 +135,10 @@ final class MaintenanceTest extends FootfallTestCase
                 return ['status' => 'more', 'summary' => 'More to roll up'];
             }
         };
-        $this->assertSame(['status' => 'more', 'summary' => 'More to roll up'], $job['run'](time() + 10, 'web'));
+        $this->assertSame(['status' => 'more', 'summary' => 'More to roll up; country database: not installed'], $job['run'](time() + 10, 'web'));
         $command = new CommandTester($this->container['cli']->get('footfall:maintain'));
         $this->assertSame(0, $command->execute([]));
-        $this->assertSame("More to roll up\n", $command->getDisplay(true));
+        $this->assertSame("More to roll up; country database: not installed\n", $command->getDisplay(true));
     }
 
     public function testForemanDisablesPageClaims(): void

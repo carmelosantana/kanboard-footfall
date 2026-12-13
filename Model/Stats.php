@@ -12,7 +12,7 @@ use Throwable;
 final class Stats extends Base
 {
     public const RANGES = ['24h', '7d', '30d', '90d'];
-    public const DIMS = ['path', 'source', 'device', 'country', 'event'];
+    public const DIMS = ['path', 'source', 'device', 'browser', 'country', 'event'];
 
     private const HOUR = 3600;
     private const DAY = 86400;
@@ -30,13 +30,19 @@ final class Stats extends Base
             $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->remove();
             $key = ['site_id' => $siteId, 'day' => $day];
             foreach (self::DIMS as $dim) {
-                foreach ($this->rawTop($siteId, $dim, 'day = ?', [$day], true) as $row) {
-                    $this->insertDaily($key + ['dim' => $dim] + $row + self::EMPTY_TOTAL);
-                }
+                $this->rollupDimension($siteId, $day, $dim);
             }
             $this->insertDaily($key + ['dim' => 'total', 'label' => ''] + $total);
             return true;
         });
+    }
+
+    private function rollupDimension(int $siteId, int $day, string $dim): void
+    {
+        $key = ['site_id' => $siteId, 'day' => $day, 'dim' => $dim];
+        foreach ($this->rawTop($siteId, $dim, 'day = ?', [$day], true) as $row) {
+            $this->insertDaily($key + $row + self::EMPTY_TOTAL);
+        }
     }
 
     public function isRolled(int $siteId, int $day): bool
@@ -78,8 +84,16 @@ final class Stats extends Base
                 return $this->maintenanceResult('more', $rolled, $pruned);
             }
             $siteId = (int) $row['site_id'];
-            $pruned += (int) $this->withSiteWrite($siteId, fn (): bool => $this->isRolled($siteId, $day)
-                && $this->db->table('footfall_events')->eq('site_id', $siteId)->eq('day', $day)->remove());
+            $pruned += (int) $this->withSiteWrite($siteId, function () use ($siteId, $day): bool {
+                if (!$this->isRolled($siteId, $day)) {
+                    return false;
+                }
+                // Preserve browser counts from older rollups before their raw hits age out.
+                if (!$this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->eq('dim', 'browser')->exists()) {
+                    $this->rollupDimension($siteId, $day, 'browser');
+                }
+                return $this->db->table('footfall_events')->eq('site_id', $siteId)->eq('day', $day)->remove();
+            });
         }
 
         return $this->maintenanceResult('done', $rolled, $pruned);
@@ -184,7 +198,10 @@ final class Stats extends Base
 
         for ($ts = $start; $ts <= $today; $ts += self::DAY) {
             $day = self::day($ts);
-            if ($rolled[$day] ?? false) {
+            // Earlier rollups omitted browsers. Read the raw day when it is still retained.
+            if (isset($rawDays[$day]) && $dim === 'browser' && !isset($rows[$day])) {
+                yield $ts => $this->readRawDay($siteId, $day, $dim);
+            } elseif (isset($rolled[$day])) {
                 yield $ts => $rows[$day] ?? [];
             } elseif (isset($rawDays[$day])) {
                 yield $ts => $this->readRawDay($siteId, $day, $dim);

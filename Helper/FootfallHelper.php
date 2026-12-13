@@ -49,6 +49,13 @@ final class FootfallHelper extends Base
         return $max <= 0 ? 0 : (int) round(100 * min($max, max(0, $value)) / $max);
     }
 
+    public function duration(int $seconds): string
+    {
+        return $seconds >= 3600
+            ? t('%dh %dm', intdiv($seconds, 3600), intdiv($seconds % 3600, 60))
+            : t('%dm %ds', intdiv($seconds, 60), $seconds % 60);
+    }
+
     public function chart(array $series): string
     {
         $width = 600;

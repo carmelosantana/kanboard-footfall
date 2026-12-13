@@ -19,6 +19,13 @@ final class Maintenance extends Base
         return $now - (int) $old > 600 && $state->compareAndSet('maintain_at', $old, (string) $now, missing: '0');
     }
 
+    public function countryCheckInBackoff(): bool
+    {
+        // The installer retains its last message after a successful retry but clears the backoff.
+        $stored = json_decode($this->footfallState->get('geo_state'), true);
+        return ($stored['retry_at'] ?? 0) > 0;
+    }
+
     public function run(int $deadline): array
     {
         try {
@@ -63,9 +70,16 @@ final class Maintenance extends Base
             }
         }
 
+        $outcome = match (true) {
+            $geo['status'] === 'running' => 'installing ('.$geo['step'].')',
+            !$geo['has_live'] => 'not installed',
+            $geo['checked_at'] === 0 || $this->countryCheckInBackoff() => 'checking',
+            default => 'up to date',
+        };
+
         return [
             'status' => $stats['status'] === 'more' || $geo['status'] === 'running' ? 'more' : 'done',
-            'summary' => $stats['summary'],
+            'summary' => rtrim($stats['summary'], '.').'; country database: '.$outcome,
         ];
     }
 }

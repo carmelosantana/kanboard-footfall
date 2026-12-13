@@ -110,11 +110,11 @@
 }
 
 .footfall [data-chart-color="--chart-1"] {
-    --series-color: var(--chart-1, #2563a9);
+    --series-color: var(--chart-1, #3987e5);
 }
 
 .footfall [data-chart-color="--chart-2"] {
-    --series-color: var(--chart-2, #a74c25);
+    --series-color: var(--chart-2, #d95926);
 }
 
 .footfall [data-slot="chart-legend"] li::before {
@@ -127,18 +127,23 @@
     background: var(--series-color, #2563a9);
 }
 
-.footfall [data-slot="line-chart"] svg {
+.footfall-chart svg {
     display: block;
     width: 100%;
     height: auto;
+    aspect-ratio: 3;
 }
 
-.footfall [data-chart-grid] {
-    stroke: var(--border, #d1d5db);
+.footfall-chart [data-chart-grid] {
+    stroke: var(--border, #403943);
 }
 
-.footfall [data-slot="line-chart"] path {
-    stroke: var(--series-color, #2563a9);
+.footfall-chart path {
+    stroke: var(--series-color, #3987e5);
+}
+
+.footfall-chart :is(line, path) {
+    vector-effect: non-scaling-stroke;
 }
 
 .footfall [data-slot="data-table"] {
@@ -223,7 +228,12 @@
     display: inline;
 }
 
-.footfall-geo-warning,
+.footfall-geo .footfall-geo-warning {
+    color: var(--foreground, inherit);
+    border-inline-start: 3px solid var(--warning, #dcaa3c);
+    padding-inline-start: .5rem;
+}
+
 .footfall-geo [data-tone="error"],
 .footfall-geo [data-state="fail"] [data-geo-mark] {
     color: var(--destructive, #a32622);
