@@ -19,7 +19,7 @@ function version_1(PDO $pdo): void
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     ) ENGINE=InnoDB CHARSET=utf8mb4');
 
-    $pdo->exec('CREATE TABLE footfall_events (
+    $pdo->exec("CREATE TABLE footfall_events (
         id INTEGER NOT NULL AUTO_INCREMENT PRIMARY KEY,
         site_id INTEGER NOT NULL,
         ts BIGINT NOT NULL,
@@ -30,13 +30,13 @@ function version_1(PDO $pdo): void
         source VARCHAR(190) COLLATE utf8mb4_bin NOT NULL,
         device VARCHAR(8) NOT NULL,
         browser VARCHAR(16) NOT NULL,
-        country CHAR(2) NOT NULL,
+        country VARCHAR(2) NOT NULL DEFAULT '',
         name VARCHAR(64) COLLATE utf8mb4_bin NOT NULL,
         FOREIGN KEY (site_id) REFERENCES footfall_sites(id) ON DELETE CASCADE,
         INDEX footfall_events_day (site_id, day),
         INDEX footfall_events_ts (site_id, ts),
         INDEX footfall_events_visitor_ts (site_id, visitor, ts)
-    ) ENGINE=InnoDB CHARSET=utf8mb4');
+    ) ENGINE=InnoDB CHARSET=utf8mb4");
 
     $pdo->exec('CREATE TABLE footfall_daily (
         site_id INTEGER NOT NULL,

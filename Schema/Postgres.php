@@ -19,7 +19,7 @@ function version_1(PDO $pdo): void
     )');
     $pdo->exec('CREATE INDEX footfall_sites_project ON footfall_sites (project_id)');
 
-    $pdo->exec('CREATE TABLE footfall_events (
+    $pdo->exec("CREATE TABLE footfall_events (
         id SERIAL PRIMARY KEY,
         site_id INTEGER NOT NULL REFERENCES footfall_sites(id) ON DELETE CASCADE,
         ts BIGINT NOT NULL,
@@ -30,9 +30,9 @@ function version_1(PDO $pdo): void
         source VARCHAR(190) NOT NULL,
         device VARCHAR(8) NOT NULL,
         browser VARCHAR(16) NOT NULL,
-        country CHAR(2) NOT NULL,
+        country VARCHAR(2) NOT NULL DEFAULT '',
         name VARCHAR(64) NOT NULL
-    )');
+    )");
     $pdo->exec('CREATE INDEX footfall_events_day ON footfall_events (site_id, day)');
     $pdo->exec('CREATE INDEX footfall_events_ts ON footfall_events (site_id, ts)');
     $pdo->exec('CREATE INDEX footfall_events_visitor_ts ON footfall_events (site_id, visitor, ts)');
