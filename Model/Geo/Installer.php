@@ -18,6 +18,7 @@ final class Installer extends Base
         'activating' => false, 'restart_head' => false, 'fallback_for' => '',
         'live_source' => '', 'live_etag' => '', 'live_modified' => '',
         'prev_source' => '', 'prev_etag' => '', 'prev_modified' => '',
+        'skip_etag' => '', 'skip_modified' => '',
         'retry_at' => 0, 'failures' => 0,
     ];
 
@@ -138,6 +139,7 @@ final class Installer extends Base
                 'status' => 'installed', 'step' => '', 'message' => '', 'bytes' => 0, 'total' => 0,
                 'installed_at' => $this->now(), 'checked_at' => $this->now(), 'retry_at' => 0, 'failures' => 0,
                 'build_epoch' => $metadata['build_epoch'], 'database_type' => $metadata['database_type'],
+                'skip_etag' => $state['prev_etag'], 'skip_modified' => $state['prev_modified'],
             ]));
             return true;
         }, false);
@@ -163,9 +165,10 @@ final class Installer extends Base
             $state = $this->read();
             $active = $this->active();
             $now = $this->now();
+            $nextCheck = $state['failures'] > 0 ? $state['retry_at'] : $state['checked_at'] + 86400;
             if (!$this->isDatabase($active) || !$this->hasFile($this->footfallGeoPaths->live())
                 || $state['status'] === 'running'
-                || (!$force && $now < max($state['checked_at'] + 86400, $state['retry_at']))) {
+                || (!$force && $now < $nextCheck)) {
                 return;
             }
 
@@ -173,7 +176,11 @@ final class Installer extends Base
             $head = $this->footfallFetcher->head($url, Limits::GEO_HEAD_SECONDS);
             $state['checked_at'] = $now;
             if ($head['status'] === 200) {
-                if ($head['etag'] !== $state['live_etag'] || $head['modified'] !== $state['live_modified']) {
+                $matchesLive = $head['etag'] === $state['live_etag'] && $head['modified'] === $state['live_modified'];
+                $matchesSkipped = $head['etag'] !== ''
+                    ? $head['etag'] === $state['skip_etag']
+                    : $head['modified'] !== '' && $head['modified'] === $state['skip_modified'];
+                if (!$matchesLive && !$matchesSkipped) {
                     $this->begin($state, $active);
                     return;
                 }
@@ -197,6 +204,7 @@ final class Installer extends Base
         $this->save(array_replace($state, [
             'status' => 'running', 'step' => 'preflight', 'source' => $source,
             'sha256' => '', 'message' => '', 'activating' => false, 'restart_head' => false, 'fallback_for' => '',
+            'skip_etag' => '', 'skip_modified' => '',
         ]));
     }
 
@@ -291,47 +299,45 @@ final class Installer extends Base
             );
             $size = $this->partSize();
             $status = $response['status'];
-            if ($status === 0 && $response['timeout'] && $response['bytes'] > 0 && $response['start'] >= 0) {
-                $status = $response['start'] === 0 && $offset > 0 ? 200 : 206;
-            }
+            $start = $response['start'];
             $total = $response['total'];
             $state['bytes'] = $size;
 
-            if ($status === 416 || $this->tooLarge($size, $total)
-                || ($status === 206 && ($response['start'] !== $offset
-                    || ($total > 0 && $state['total'] > 0 && $total !== $state['total'])))
-                || ($status === 200 && $response['start'] !== 0)) {
+            $interrupted = $status === 0 || ($status >= 500 && $status <= 599);
+            $partial = $interrupted && $response['bytes'] > 0;
+            $replacement = $offset > 0 && $start === 0 && ($status === 200 || $partial);
+            $resumed = $status === 206 || ($partial && !$replacement);
+            $wrongStart = $start !== $offset && ($status === 206 || ($resumed && $start >= 0));
+            $wrongTotal = $resumed && $total > 0 && $state['total'] > 0 && $total !== $state['total'];
+            if ($response['aborted'] || $status === 416 || $this->tooLarge($size, $total)
+                || $wrongStart || $wrongTotal
+                || ($status === 200 && $start !== 0)) {
                 $this->badDownload($state);
                 return;
             }
-            if (!in_array($status, [200, 206], true) || $response['bytes'] === 0) {
-                if ($status === 0 && $response['bytes'] > 0) {
-                    // A non-timeout transport error did not confirm where these bytes belong.
-                    $this->discard($part);
-                    $state['url'] = '';
-                }
+            if ((!$partial && !in_array($status, [200, 206], true)) || $response['bytes'] === 0) {
                 $this->fail($state, t('The country database download was interrupted. Retry the install.'));
                 return;
             }
 
-            if ($status === 200 || $state['total'] === 0) {
+            if ($status === 200 || $replacement || $state['total'] === 0) {
                 $state['total'] = $total;
             }
             if ($this->tooLarge($size, $state['total'])) {
                 $this->badDownload($state);
                 return;
             }
-            if ($status === 200 && $offset > 0) {
+            if ($replacement) {
                 // Recheck the validators before resuming or recording a replacement response.
                 $state['restart_head'] = true;
                 $state['step'] = 'preflight';
-            } elseif (($state['total'] > 0 && $size === $state['total'])
-                || ($status === 200 && $state['total'] === 0 && !$response['timeout'])) {
+            } elseif (!$partial && (($state['total'] > 0 && $size === $state['total'])
+                || ($status === 200 && $state['total'] === 0 && !$response['timeout']))) {
                 $state['step'] = 'decompress';
             }
 
             $this->save($state);
-            if ($state['step'] !== 'download' || $response['timeout']) {
+            if ($state['step'] !== 'download' || $response['timeout'] || $partial) {
                 return;
             }
         }

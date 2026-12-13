@@ -58,7 +58,7 @@ final class CurlFetcherTest extends FootfallTestCase
 
         $file = $this->geoFixtureDir().'/part';
         $this->assertSame(
-            ['status' => 200, 'bytes' => 64, 'start' => 0, 'total' => 100, 'timeout' => true],
+            ['status' => 200, 'bytes' => 64, 'start' => 0, 'total' => 100, 'timeout' => true, 'aborted' => false],
             $fetcher->download(self::URL, $file, 0, '', 8, 100)
         );
         $this->assertSame(str_repeat('a', 64), file_get_contents($file));
@@ -84,7 +84,7 @@ final class CurlFetcherTest extends FootfallTestCase
             return ['status' => $written === strlen($body) ? $status : 0, 'headers' => $headers, 'body_written' => $written, 'timeout' => false];
         });
         $this->assertSame(
-            ['status' => 206, 'bytes' => 3, 'start' => 3, 'total' => 6, 'timeout' => false],
+            ['status' => 206, 'bytes' => 3, 'start' => 3, 'total' => 6, 'timeout' => false, 'aborted' => false],
             $fetcher->download(self::URL, $file, 3, '"a"', 8, 6)
         );
         $this->assertSame(['Range: bytes=3-', 'If-Range: "a"'], $calls[0][CURLOPT_HTTPHEADER]);
@@ -98,7 +98,16 @@ final class CurlFetcherTest extends FootfallTestCase
 
         $headers = ['content-length' => '7'];
         $body = '1234567';
-        $this->assertSame(0, $fetcher->download(self::URL, $file, 2, '"a"', 8, 6)['status']);
+        $aborted = $fetcher->download(self::URL, $file, 2, '"a"', 8, 6);
+        $this->assertSame(0, $aborted['status']);
+        $this->assertTrue($aborted['aborted']);
+        $this->assertSame('xy', file_get_contents($file));
+
+        $headers = ['content-length' => '2'];
+        $body = 'xyz';
+        $invalid = $fetcher->download(self::URL, $file, 2, '"a"', 8, 6);
+        $this->assertSame(0, $invalid['status']);
+        $this->assertFalse($invalid['aborted']);
         $this->assertSame('xy', file_get_contents($file));
     }
 }

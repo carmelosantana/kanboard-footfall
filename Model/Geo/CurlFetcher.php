@@ -62,7 +62,8 @@ final class CurlFetcher implements Fetcher
 
         $file = null;
         $written = 0;
-        $write = static function (int $status, array $headers, string $chunk) use (&$file, &$written, $toFile, $offset, $maxBytes): int {
+        $aborted = false;
+        $write = static function (int $status, array $headers, string $chunk) use (&$file, &$written, &$aborted, $toFile, $offset, $maxBytes): int {
             $size = strlen($chunk);
             if ($status !== 200 && $status !== 206) {
                 return $size;
@@ -74,8 +75,11 @@ final class CurlFetcher implements Fetcher
                 return $size;
             }
             $base = $status === 206 ? $offset : 0;
-            $available = min($maxBytes, $end) - $base - $written;
-            if ($size > $available) {
+            if ($size > $maxBytes - $base - $written) {
+                $aborted = true;
+                return 0;
+            }
+            if ($size > $end - $base - $written) {
                 return 0;
             }
 
@@ -105,13 +109,14 @@ final class CurlFetcher implements Fetcher
         }
 
         $status = $result['status'];
-        [$start, , $total] = self::range($status, $result['headers']);
+        [$start, , $total] = self::range($status ?: ($result['response_status'] ?? 0), $result['headers']);
         return [
             'status' => $status,
             'bytes' => $written,
             'start' => $start,
             'total' => $total,
             'timeout' => $result['timeout'],
+            'aborted' => $aborted,
         ];
     }
 
@@ -169,6 +174,7 @@ final class CurlFetcher implements Fetcher
             if ($acceptPartial && $result['status'] === 0 && $result['timeout'] && ($status === 200 || $status === 206)) {
                 $result['status'] = $status;
             }
+            $result['response_status'] = $status;
             $result['headers'] += $headers;
             if (!in_array($result['status'], [301, 302, 303, 307, 308], true)) {
                 return $result;

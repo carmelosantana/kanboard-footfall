@@ -100,6 +100,28 @@ final class InstallerTest extends FootfallTestCase
         $this->assertFileDoesNotExist($this->paths->part());
     }
 
+    public function testInterruptedTransfersKeepProgressUnlessTheSizeLimitAbortedTheWrite(): void
+    {
+        $body = gzencode($this->database());
+        $this->begin($body);
+        $this->fetcher->cut = 12;
+        $this->fetcher->timeout = true;
+        $this->assertSame(12, $this->tick()['bytes']);
+        $this->fetcher->timeout = false;
+        foreach ([0, 503] as $index => $status) {
+            $this->fetcher->cutStatus = $status;
+            $state = $this->tick();
+            $this->assertSame('running', $state['status'], 'Transfer status '.$status);
+            $this->assertSame('download', $state['step']);
+            $this->assertSame(12 * ($index + 2), $state['bytes']);
+            $this->assertSame(substr($body, 0, $state['bytes']), file_get_contents($this->paths->part()));
+        }
+
+        $this->fetcher->aborted = true;
+        $this->assertSame('failed', $this->tick()['status']);
+        $this->assertFileDoesNotExist($this->paths->part());
+    }
+
     public function testChangedValidatorRestartsFromByteZeroAndUsesNewLength(): void
     {
         $this->begin(gzencode($this->database()));
@@ -112,7 +134,10 @@ final class InstallerTest extends FootfallTestCase
         $this->fetcher->timeout = false;
         $this->assertSame(12, $this->installer->state()['bytes']);
         $this->assertSame('installed', $this->finish()['status']);
-        $this->assertSame(12, array_values(array_filter($this->fetcher->calls, static fn (array $call): bool => $call['method'] === 'download'))[1]['offset']);
+        $this->assertSame(
+            [['head', 0], ['download', 0], ['download', 12], ['head', 0], ['download', 0]],
+            array_map(static fn (array $call): array => [$call['method'], $call['offset']], $this->fetcher->calls)
+        );
         $this->assertSame($body, file_get_contents($this->paths->live()));
         $this->assertSame('"b"', $this->privateState()['live_etag']);
     }
@@ -285,6 +310,82 @@ final class InstallerTest extends FootfallTestCase
         }
     }
 
+    public function testRollbackSkipsTheReplacedValidatorUntilAChangedReleaseOrManualInstall(): void
+    {
+        foreach (['etag', 'modified'] as $validator) {
+            $this->installer->remove();
+            $this->assertTrue($this->installer->choose('dbip'));
+            $first = $this->database();
+            $second = $this->database('CA', 1764547201);
+            $third = $this->database('GB', 1764547202);
+            foreach ([$first, $second] as $index => $body) {
+                $this->serveDbipWithValidator($body, $validator, $index);
+                $this->installer->start();
+                $this->assertSame('installed', $this->finish()['status']);
+            }
+
+            $this->assertTrue($this->installer->rollback());
+            $this->assertSame($first, file_get_contents($this->paths->live()));
+            if ($validator === 'etag') {
+                $this->fetcher->files[self::CURRENT]['modified'] = 'Tue, 15 Dec 2026 00:00:00 GMT';
+            }
+            foreach ([true, false] as $force) {
+                $this->now += $force ? 0 : 86400;
+                $count = count($this->fetcher->calls);
+                $state = $this->installer->checkForUpdate($force);
+                $this->assertSame('installed', $state['status']);
+                $this->assertSame($this->now, $state['checked_at']);
+                $this->assertCount($count + 1, $this->fetcher->calls);
+            }
+
+            $this->assertSame('preflight', $this->installer->start()['step']);
+            $this->assertSame('', $this->privateState()['skip_etag']);
+            $this->assertSame('', $this->privateState()['skip_modified']);
+            $this->assertSame('installed', $this->finish()['status']);
+            $this->assertSame($second, file_get_contents($this->paths->live()));
+            $this->assertTrue($this->installer->rollback());
+
+            $this->serveDbipWithValidator($third, $validator, 2);
+            $this->now += 86400;
+            $this->assertSame('preflight', $this->installer->checkForUpdate()['step']);
+            $this->assertSame('', $this->privateState()['skip_etag']);
+            $this->assertSame('', $this->privateState()['skip_modified']);
+            $this->assertSame('installed', $this->finish()['status']);
+            $this->assertSame($third, file_get_contents($this->paths->live()));
+        }
+    }
+
+    public function testUnforcedChecksUseRetryTimeUntilASuccessRestoresTheDailyGate(): void
+    {
+        $this->installDbip();
+        $this->now += 86400;
+        $this->fetcher->statuses['head'][self::CURRENT] = 503;
+        $this->installer->checkForUpdate();
+        foreach ([3600, 21600, 86400] as $index => $delay) {
+            $this->assertSame($index + 1, $this->privateState()['failures']);
+            $count = count($this->fetcher->calls);
+            $this->now += $delay - 1;
+            $this->installer->checkForUpdate();
+            $this->assertCount($count, $this->fetcher->calls);
+            ++$this->now;
+            if ($index === 2) {
+                unset($this->fetcher->statuses['head'][self::CURRENT]);
+            }
+            $this->installer->checkForUpdate();
+            $this->assertCount($count + 1, $this->fetcher->calls);
+        }
+
+        $this->assertSame(0, $this->privateState()['failures']);
+        $this->assertSame(0, $this->privateState()['retry_at']);
+        $count = count($this->fetcher->calls);
+        $this->now += 86399;
+        $this->installer->checkForUpdate();
+        $this->assertCount($count, $this->fetcher->calls);
+        ++$this->now;
+        $this->installer->checkForUpdate();
+        $this->assertCount($count + 1, $this->fetcher->calls);
+    }
+
     protected function tearDown(): void
     {
         if (isset($this->fetcher)) {
@@ -313,6 +414,14 @@ final class InstallerTest extends FootfallTestCase
     private function serve(string $url, string $body, string $etag = '"a"'): void
     {
         $this->fetcher->files[$url] = ['body' => $body, 'etag' => $etag, 'modified' => ''];
+    }
+
+    private function serveDbipWithValidator(string $body, string $validator, int $index): void
+    {
+        $this->serve(self::CURRENT, gzencode($body), '');
+        $this->fetcher->files[self::CURRENT][$validator] = $validator === 'etag'
+            ? '"'.$index.'"'
+            : gmdate(DATE_RFC7231, $this->now + $index);
     }
 
     private function serveSapics(string $body, bool $validChecksum = true): void

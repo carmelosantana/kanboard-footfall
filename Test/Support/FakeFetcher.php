@@ -10,7 +10,9 @@ final class FakeFetcher implements Fetcher
     public array $statuses = [];
     public array $calls = [];
     public ?int $cut = null;
+    public ?int $cutStatus = null;
     public bool $timeout = false;
+    public bool $aborted = false;
     public ?int $wrongStart = null;
     public ?\Closure $afterDownload = null;
 
@@ -49,14 +51,19 @@ final class FakeFetcher implements Fetcher
             if ($bytes > 0 || ($status === 200 && !$this->timeout)) {
                 file_put_contents($toFile, $body, $status === 206 ? FILE_APPEND : 0);
             }
-            if ($this->cut === 0) {
+            if ($this->cut !== null && $this->cutStatus !== null) {
+                $status = $this->cutStatus;
+            } elseif ($this->cut === 0) {
                 $status = 0;
             }
         }
         if ($this->afterDownload !== null) {
             ($this->afterDownload)($seconds);
         }
-        return ['status' => $status, 'bytes' => $bytes, 'start' => $start, 'total' => $total, 'timeout' => $this->timeout];
+        return [
+            'status' => $status, 'bytes' => $bytes, 'start' => $start, 'total' => $total,
+            'timeout' => $this->timeout, 'aborted' => $this->aborted,
+        ];
     }
 
     public function get(string $url, int $seconds, int $maxBytes): array
