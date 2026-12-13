@@ -14,7 +14,8 @@ final class Paths extends Base
 
     public function dir(): string
     {
-        return $this->container['footfallGeoDir'] ?? DATA_DIR.'/footfall/geo';
+        $dir = $this->container['footfallGeoDir'] ?? DATA_DIR.'/footfall/geo';
+        return rtrim($dir, '/') ?: '/';
     }
 
     public function live(): string
@@ -59,14 +60,60 @@ final class Paths extends Base
 
     public function prepareLock(?string $lock = null): bool
     {
-        $lock ??= $this->lock();
-        $dir = $this->dir();
-        clearstatcache(true);
-        return !is_link(dirname($dir))
-            && !is_link($dir)
-            && (is_dir($dir) || @mkdir($dir, 0700, true) || is_dir($dir))
-            && !is_link($lock)
-            && (!file_exists($lock) || is_file($lock));
+        return $this->secureDirectory() && $this->prepareDisposable($lock ?? $this->lock());
+    }
+
+    /** @return resource|false */
+    public function openLock(string $path)
+    {
+        if (!$this->prepareLock($path)) {
+            return false;
+        }
+
+        // Another caller may have created the lock after preparation.
+        return self::createPrivateFile($path) ?: self::openTrustedFile($path, 'r+b');
+    }
+
+    /** @param resource $stream */
+    public function lockStillCurrent($stream, string $path): bool
+    {
+        return self::fileStillCurrent($stream, $path);
+    }
+
+    public static function trustedFile(string $path, ?array $stat = null): bool
+    {
+        if ($stat === null) {
+            clearstatcache(true, $path);
+            $stat = @lstat($path);
+        }
+        return $stat !== false
+            && ($stat['mode'] & 0170000) === 0100000
+            && $stat['nlink'] === 1
+            && (!extension_loaded('posix') || $stat['uid'] === posix_geteuid());
+    }
+
+    /** @param resource $stream */
+    public static function fileStillCurrent($stream, string $path): bool
+    {
+        clearstatcache(true, $path);
+        $pathStat = @lstat($path);
+        $opened = fstat($stream);
+        return $pathStat !== false && $opened !== false
+            && self::trustedFile($path, $pathStat) && self::trustedFile($path, $opened)
+            && $opened['dev'] === $pathStat['dev'] && $opened['ino'] === $pathStat['ino'];
+    }
+
+    /** @return resource|false */
+    public static function openTrustedFile(string $path, string $mode = 'rb')
+    {
+        if (!self::trustedFile($path) || ($stream = @fopen($path, $mode)) === false) {
+            return false;
+        }
+        if (!self::fileStillCurrent($stream, $path)) {
+            fclose($stream);
+            return false;
+        }
+        return $stream;
     }
 
     /** @return resource|false */
@@ -74,63 +121,97 @@ final class Paths extends Base
     {
         clearstatcache(true, $path);
         $stat = @lstat($path);
-        if ($stat !== false && (!self::isRegularFile($path, $stat) || !@unlink($path))) {
+        if ($stat !== false && (!self::trustedFile($path, $stat) || !@unlink($path))) {
             return false;
         }
-        return @fopen($path, 'xb');
+        return self::createPrivateFile($path);
     }
 
     /** @return resource|false */
-    public static function openPartForResume(string $path, int $offset)
+    private static function createPrivateFile(string $path)
     {
-        clearstatcache(true, $path);
-        $stat = @lstat($path);
-        if ($stat === false || !self::isRegularFile($path, $stat)) {
-            return false;
-        }
-        $stream = @fopen($path, 'r+b');
+        $stream = @fopen($path, 'xb');
         if ($stream === false) {
             return false;
         }
-        $opened = @fstat($stream);
-        if ($opened === false || $opened['dev'] !== $stat['dev'] || $opened['ino'] !== $stat['ino']
-            || $opened['size'] !== $offset || @fseek($stream, $offset) !== 0) {
+        if (!self::fileStillCurrent($stream, $path) || !@chmod($path, 0600)) {
             fclose($stream);
             return false;
         }
         return $stream;
     }
 
-    private static function isRegularFile(string $path, array $stat): bool
+    /** @return resource|false */
+    public static function openPartForResume(string $path, int $offset)
     {
-        return !is_link($path) && ($stat['mode'] & 0170000) === 0100000;
+        $stream = self::openTrustedFile($path, 'r+b');
+        if ($stream === false) {
+            return false;
+        }
+        if ((fstat($stream)['size'] ?? -1) !== $offset || @fseek($stream, $offset) !== 0) {
+            fclose($stream);
+            return false;
+        }
+        return $stream;
+    }
+
+    private function secureDirectory(): bool
+    {
+        $dir = $this->dir();
+        // For the default directory these are both components below DATA_DIR.
+        $parent = dirname($dir);
+        clearstatcache(true);
+        if (is_link($parent) || is_link($dir)
+            || (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir))) {
+            return false;
+        }
+        clearstatcache(true);
+        if (is_link($parent) || is_link($dir) || !is_dir($dir)
+            || (extension_loaded('posix') && @fileowner($dir) !== posix_geteuid())
+            || !@chmod($dir, 0700)) {
+            return false;
+        }
+
+        clearstatcache(true);
+        $mode = @fileperms($dir);
+        return !is_link($parent) && !is_link($dir) && is_dir($dir) && is_writable($dir)
+            && (!extension_loaded('posix') || @fileowner($dir) === posix_geteuid())
+            && $mode !== false && ($mode & 0777) === 0700;
+    }
+
+    private function prepareDisposable(string $path): bool
+    {
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        if ($stat === false) {
+            return true;
+        }
+        return self::trustedFile($path, $stat) ? @chmod($path, 0600) : @unlink($path);
     }
 
     public function ensure(): bool
     {
-        $dir = $this->dir();
-        if (!$this->prepareLock() || !@chmod($dir, 0700)) {
-            return false;
-        }
-        clearstatcache(true);
-        $mode = @fileperms($dir);
-        if (!is_dir($dir) || is_link($dir) || is_link(dirname($dir)) || !is_writable($dir)
-            || (extension_loaded('posix') && @fileowner($dir) !== posix_geteuid())
-            || $mode === false || ($mode & 0077) !== 0) {
+        if (!$this->secureDirectory()) {
             return false;
         }
 
-        foreach ([$this->live(), $this->prev(), $this->part(), $this->candidate(), $this->previousCopy(), $this->rollbackTemp()] as $file) {
-            if (is_link($file) || (file_exists($file) && !is_file($file))) {
+        foreach ([$this->live(), $this->prev()] as $file) {
+            $stat = @lstat($file);
+            if ($stat !== false && !self::trustedFile($file, $stat)) {
+                return false;
+            }
+        }
+        foreach ([$this->lock(), $this->maintenanceLock(), $this->part(), $this->candidate(), $this->previousCopy(), $this->rollbackTemp()] as $file) {
+            if (!$this->prepareDisposable($file)) {
                 return false;
             }
         }
         foreach (self::PROTECTION as $name => $contents) {
-            $path = $dir.'/'.$name;
-            if (is_link($path) || (file_exists($path) && !is_file($path))) {
+            $path = $this->dir().'/'.$name;
+            if (!$this->prepareDisposable($path)) {
                 return false;
             }
-            $stream = @fopen($path, 'xb');
+            $stream = self::createPrivateFile($path);
             if ($stream !== false) {
                 $written = @fwrite($stream, $contents);
                 fclose($stream);
@@ -138,7 +219,13 @@ final class Paths extends Base
                     return false;
                 }
             }
-            if (is_link($path) || !is_file($path) || @file_get_contents($path, false, null, 0, strlen($contents) + 1) !== $contents) {
+            $stream = self::openTrustedFile($path);
+            if ($stream === false) {
+                return false;
+            }
+            $actual = @stream_get_contents($stream, strlen($contents) + 1);
+            fclose($stream);
+            if ($actual !== $contents) {
                 return false;
             }
         }

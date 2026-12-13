@@ -23,7 +23,7 @@ final class Lookup extends Base
                 if ($this->reader === null) {
                     $paths = $this->footfallGeoPaths;
                     $file = $paths->live();
-                    if (is_link($paths->dir()) || is_link($file) || !is_file($file)) {
+                    if (is_link($paths->dir()) || !$paths->trustedFile($file)) {
                         return '';
                     }
                     $this->reader = new MmdbReader($file);

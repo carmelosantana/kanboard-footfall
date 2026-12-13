@@ -2,6 +2,7 @@
 
 namespace Kanboard\Plugin\Footfall\Test;
 
+use Kanboard\Plugin\Footfall\Model\Geo\Paths;
 use Kanboard\Plugin\Footfall\Model\Geo\Sources;
 use Kanboard\Plugin\Footfall\Model\Limits;
 use Kanboard\Plugin\Footfall\Test\Support\FakeFetcher;
@@ -14,6 +15,58 @@ require_once __DIR__.'/Support/MmdbBuilder.php';
 
 final class MaintenanceTest extends FootfallTestCase
 {
+    public function testMaintenanceTreatsAReplacedOpenLockAsBusy(): void
+    {
+        $paths = new Paths($this->container);
+        $path = $paths->maintenanceLock();
+        $lock = $paths->openLock($path);
+        $this->assertIsResource($lock);
+        $this->assertTrue(rename($path, $path.'.old'));
+        $replacement = $paths->openLock($path);
+        $this->assertIsResource($replacement);
+        fclose($replacement);
+
+        $this->container['footfallGeoPaths'] = new class ($paths, $lock) {
+            public function __construct(private Paths $paths, private $lock)
+            {
+            }
+
+            public function maintenanceLock(): string
+            {
+                return $this->paths->maintenanceLock();
+            }
+
+            public function openLock(string $path)
+            {
+                return $this->lock;
+            }
+
+            public function lockStillCurrent($stream, string $path): bool
+            {
+                return $this->paths->lockStillCurrent($stream, $path);
+            }
+        };
+        $this->assertSame(['status' => 'done', 'summary' => 'busy'], $this->container['footfallMaintenance']->run(time() + 10));
+        $this->assertFalse(is_resource($lock));
+    }
+
+    public function testMaintenanceReplacesHardLinkedLockBeforeWorking(): void
+    {
+        $paths = $this->container['footfallGeoPaths'];
+        $lock = $paths->maintenanceLock();
+        $this->assertTrue(mkdir(dirname($lock), 0700));
+        $target = dirname($lock, 2).'/target';
+        file_put_contents($target, 'preserve');
+        $this->hardLink($target, $lock);
+
+        $result = $this->container['footfallMaintenance']->run(time() + 10);
+
+        $this->assertSame('done', $result['status']);
+        $this->assertStringEndsWith('; country database: not installed', $result['summary']);
+        $this->assertSame(1, lstat($lock)['nlink']);
+        $this->assertSame('preserve', file_get_contents($target));
+    }
+
     public function testRunRollsUpAndPrunes(): void
     {
         $now = time();

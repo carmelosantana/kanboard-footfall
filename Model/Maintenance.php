@@ -31,7 +31,7 @@ final class Maintenance extends Base
         try {
             $paths = $this->footfallGeoPaths;
             $path = $paths->maintenanceLock();
-            if (!$paths->prepareLock($path) || ($lock = @fopen($path, 'c')) === false) {
+            if (($lock = $paths->openLock($path)) === false) {
                 throw new RuntimeException();
             }
             try {
@@ -41,6 +41,9 @@ final class Maintenance extends Base
                         return ['status' => 'done', 'summary' => 'busy'];
                     }
                     throw new RuntimeException();
+                }
+                if (!$paths->lockStillCurrent($lock, $path)) {
+                    return ['status' => 'done', 'summary' => 'busy'];
                 }
 
                 return $this->maintain($deadline);

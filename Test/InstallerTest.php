@@ -51,20 +51,49 @@ final class InstallerTest extends FootfallTestCase
         $this->assertSame(0700, fileperms($this->paths->dir()) & 0777);
     }
 
-    public function testPreflightRefusesSymlinkedPart(): void
+    public function testPreflightDiscardsSymlinkedPartWithoutFollowingIt(): void
     {
         $this->assertTrue($this->paths->ensure());
         $target = $this->fixture.'/untouched';
         file_put_contents($target, 'preserve');
         $this->assertTrue(symlink($target, $this->paths->part()));
 
-        $this->assertFalse($this->paths->ensure());
+        $this->serve(self::CURRENT, gzencode($this->database()));
         $this->installer->start();
         $state = $this->tick();
-        $this->assertSame('failed', $state['status']);
-        $this->assertSame('The country database folder must belong to the web server user and be private (0700).', $state['message']);
+        $this->assertSame('download', $state['step']);
+        $this->assertFalse(is_link($this->paths->part()));
         $this->assertSame('preserve', file_get_contents($target));
-        $this->assertSame([], $this->fetcher->calls);
+    }
+
+    public function testInstallerReplacesHardLinkedLockBeforeWorking(): void
+    {
+        $this->assertTrue(mkdir($this->paths->dir(), 0777));
+        $this->assertTrue(chmod($this->paths->dir(), 0777));
+        $target = $this->fixture.'/target';
+        file_put_contents($target, 'preserve');
+        $this->hardLink($target, $this->paths->lock());
+
+        $this->begin(gzencode($this->database()));
+        $this->assertSame(0700, fileperms($this->paths->dir()) & 0777);
+        $this->assertSame(1, lstat($this->paths->lock())['nlink']);
+        $this->assertSame('preserve', file_get_contents($target));
+    }
+
+    public function testInstallerRestartsDownloadWhenPartIsHardLinked(): void
+    {
+        $body = gzencode($this->database());
+        $this->begin($body);
+        $target = $this->fixture.'/target';
+        $prefix = substr($body, 0, 12);
+        file_put_contents($target, $prefix);
+        $this->hardLink($target, $this->paths->part());
+        $this->assertSame('"a"', $this->privateState()['etag']);
+
+        $this->assertSame('decompress', $this->tick()['step']);
+        $this->assertSame(['method' => 'download', 'url' => self::CURRENT, 'offset' => 0], end($this->fetcher->calls));
+        $this->assertSame($prefix, file_get_contents($target));
+        $this->assertSame('installed', $this->finish()['status']);
     }
 
     public function testRefusesSymlinkedGeoParent(): void

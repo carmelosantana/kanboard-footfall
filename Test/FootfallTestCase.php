@@ -65,6 +65,14 @@ abstract class FootfallTestCase extends Base
         return $this->geoFixture;
     }
 
+    protected function hardLink(string $target, string $path): void
+    {
+        if (!function_exists('link')) {
+            $this->markTestSkipped('Hard-link tests require PHP link().');
+        }
+        $this->assertTrue(link($target, $path));
+    }
+
     protected function tearDown(): void
     {
         if ($this->geoFixture !== null) {

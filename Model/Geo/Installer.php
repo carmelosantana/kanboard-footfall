@@ -121,22 +121,22 @@ final class Installer extends Base
             }
 
             try {
-                $metadata = (new MmdbReader($paths->prev()))->metadata();
+                $metadata = $this->openDatabase($paths->prev())->metadata();
             } catch (RuntimeException) {
                 return false;
             }
 
             $temp = $paths->rollbackTemp();
-            if ($this->hasFile($temp) || !@rename($paths->live(), $temp)) {
+            if ($this->hasFile($temp) || !$this->renameFile($paths->live(), $temp)) {
                 return false;
             }
-            if (!@rename($paths->prev(), $paths->live())) {
-                @rename($temp, $paths->live());
+            if (!$this->renameFile($paths->prev(), $paths->live())) {
+                $this->renameFile($temp, $paths->live());
                 return false;
             }
-            if (!@rename($temp, $paths->prev())) {
-                if (@rename($paths->live(), $paths->prev())) {
-                    @rename($temp, $paths->live());
+            if (!$this->renameFile($temp, $paths->prev())) {
+                if ($this->renameFile($paths->live(), $paths->prev())) {
+                    $this->renameFile($temp, $paths->live());
                 }
                 return false;
             }
@@ -381,7 +381,7 @@ final class Installer extends Base
 
     private function copyToNewFile(string $source, string $destination): bool
     {
-        $input = @fopen($source, 'rb');
+        $input = Paths::openTrustedFile($source);
         if ($input === false) {
             return false;
         }
@@ -402,29 +402,31 @@ final class Installer extends Base
 
     private function expandGzip(string $part, string $candidate): bool
     {
-        if (!$this->hasFile($part) || $this->partSize() < 18) {
-            return false;
-        }
-        $magic = @file_get_contents($part, false, null, 0, 2);
-        $trailer = @file_get_contents($part, false, null, -8, 8);
-        if ($magic !== "\x1f\x8b" || $trailer === false || strlen($trailer) !== 8) {
-            return false;
-        }
-
-        $input = @gzopen($part, 'rb');
+        $input = Paths::openTrustedFile($part);
         if ($input === false) {
             return false;
         }
-        $output = Paths::openNewFile($candidate);
+        $output = false;
         try {
+            if ((fstat($input)['size'] ?? 0) < 18 || fread($input, 2) !== "\x1f\x8b"
+                || fseek($input, -8, SEEK_END) !== 0) {
+                return false;
+            }
+            $trailer = fread($input, 8);
+            // Decode from the checked handle so a second path open cannot change the input.
+            if ($trailer === false || strlen($trailer) !== 8 || !rewind($input)
+                || @stream_filter_append($input, 'zlib.inflate', STREAM_FILTER_READ, ['window' => 31]) === false) {
+                return false;
+            }
+            $output = Paths::openNewFile($candidate);
             if ($output === false) {
                 return false;
             }
             $bytes = 0;
             $crc = hash_init('crc32b');
-            while (!gzeof($input)) {
-                $chunk = @gzread($input, 65536);
-                if ($chunk === false || ($chunk === '' && !gzeof($input))) {
+            while (!feof($input)) {
+                $chunk = @fread($input, 65536);
+                if ($chunk === false || ($chunk === '' && !feof($input))) {
                     return false;
                 }
                 $size = strlen($chunk);
@@ -435,10 +437,10 @@ final class Installer extends Base
                 hash_update($crc, $chunk);
             }
 
-            // gzread can reach EOF on a truncated stream without reporting an error.
+            // Reaching EOF alone does not prove the gzip stream was complete.
             return $trailer === strrev(hash_final($crc, true)).pack('V', $bytes) && @fflush($output);
         } finally {
-            gzclose($input);
+            fclose($input);
             if (is_resource($output)) {
                 fclose($output);
             }
@@ -450,7 +452,7 @@ final class Installer extends Base
         $paths = $this->footfallGeoPaths;
         $candidate = $paths->candidate();
         try {
-            $reader = new MmdbReader($candidate);
+            $reader = $this->openDatabase($candidate);
             $metadata = $reader->metadata();
             $liveEpoch = $this->hasFile($paths->live()) ? $this->liveBuildEpoch() : 0;
             if (stripos($metadata['database_type'], 'Country') === false
@@ -465,7 +467,7 @@ final class Installer extends Base
             return;
         }
 
-        $hash = @hash_file('sha256', $candidate);
+        $hash = $this->fileHash($candidate);
         $checksumUrl = Sources::checksumUrl($state['source']);
         $budget = $deadline - $this->now();
         if ($checksumUrl !== '' && $budget < Limits::GEO_MIN_BUDGET) {
@@ -485,7 +487,7 @@ final class Installer extends Base
     private function liveBuildEpoch(): int
     {
         try {
-            return (new MmdbReader($this->footfallGeoPaths->live()))->metadata()['build_epoch'];
+            return $this->openDatabase($this->footfallGeoPaths->live())->metadata()['build_epoch'];
         } catch (RuntimeException) {
             return 0;
         }
@@ -542,7 +544,7 @@ final class Installer extends Base
                 return;
             }
             if (($hadPrevious && !$this->copyToNewFile($previous, $savedPrevious))
-                || !$this->copyToNewFile($live, $backup) || !@rename($backup, $previous)) {
+                || !$this->copyToNewFile($live, $backup) || !$this->renameFile($backup, $previous)) {
                 $this->discard($backup, $savedPrevious);
                 $this->fail($state, t('Could not back up the country database. Check disk space and permissions.'));
                 return;
@@ -552,7 +554,7 @@ final class Installer extends Base
         $state['activating'] = true;
         $this->save($state);
         $rename = $this->container['footfallActivateRename'] ?? rename(...);
-        if (!@$rename($candidate, $live)) {
+        if (!$this->renameFile($candidate, $live, $rename)) {
             $state['activating'] = $hadLive && !$this->restorePrevious();
             $this->fail($state, t('Could not activate the country database. Check folder permissions and retry.'));
             return;
@@ -565,7 +567,7 @@ final class Installer extends Base
         $paths = $this->footfallGeoPaths;
         $savedPrevious = $paths->rollbackTemp();
         if ($this->hasFile($savedPrevious)) {
-            return @rename($savedPrevious, $paths->prev());
+            return $this->renameFile($savedPrevious, $paths->prev());
         }
         return $this->discard($paths->prev());
     }
@@ -650,11 +652,12 @@ final class Installer extends Base
     private function locked(callable $action, mixed $unavailable = null, bool $ensure = true, bool $recover = true): mixed
     {
         $paths = $this->footfallGeoPaths;
-        if (!$paths->prepareLock() || ($lock = @fopen($paths->lock(), 'c')) === false) {
+        $path = $paths->lock();
+        if (($lock = $paths->openLock($path)) === false) {
             return $unavailable;
         }
         try {
-            if (!flock($lock, LOCK_EX | LOCK_NB)) {
+            if (!flock($lock, LOCK_EX | LOCK_NB) || !$paths->lockStillCurrent($lock, $path)) {
                 return $unavailable;
             }
 
@@ -716,13 +719,60 @@ final class Installer extends Base
 
     private function hasFile(string $path): bool
     {
-        clearstatcache(true, $path);
-        return !is_link(dirname($path)) && !is_link($path) && is_file($path);
+        return !is_link(dirname($path)) && Paths::trustedFile($path);
     }
 
     private function matchesFile(string $path, string $hash): bool
     {
-        return $hash !== '' && $this->hasFile($path) && @hash_file('sha256', $path) === $hash;
+        return $hash !== '' && $this->fileHash($path) === $hash;
+    }
+
+    private function fileHash(string $path): string|false
+    {
+        $stream = Paths::openTrustedFile($path);
+        if ($stream === false) {
+            return false;
+        }
+        try {
+            $hash = hash_init('sha256');
+            $bytes = @hash_update_stream($hash, $stream);
+            return $bytes === (fstat($stream)['size'] ?? -1) ? hash_final($hash) : false;
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    private function openDatabase(string $path): MmdbReader
+    {
+        $stream = Paths::openTrustedFile($path);
+        if ($stream === false) {
+            throw new RuntimeException('Cannot open a trusted country database file');
+        }
+        try {
+            // MmdbReader opens by path. Retain the checked inode across construction.
+            $reader = new MmdbReader($path);
+            if (!Paths::fileStillCurrent($stream, $path)) {
+                $reader->close();
+                throw new RuntimeException('Country database file changed during opening');
+            }
+            return $reader;
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    private function renameFile(string $source, string $destination, ?callable $rename = null): bool
+    {
+        $stream = Paths::openTrustedFile($source);
+        if ($stream === false) {
+            return false;
+        }
+        try {
+            $rename ??= rename(...);
+            return @$rename($source, $destination);
+        } finally {
+            fclose($stream);
+        }
     }
 
     private function discard(string ...$files): bool
