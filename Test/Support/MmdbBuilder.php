@@ -44,17 +44,14 @@ final class MmdbBuilder
             $records = [];
             foreach ([0, 1] as $bit) {
                 $value = $node[$bit] ?? $nodeCount;
-                if (is_string($value)) {
-                    $records[] = $nodeCount + 16 + strlen($data);
-                    if ($shareRecords && isset($offsets[$value])) {
-                        $data .= self::pointer($offsets[$value]);
-                    } else {
-                        $offsets[$value] = strlen($data);
-                        $data .= self::country($value);
-                    }
-                } else {
+                if (is_int($value)) {
                     $records[] = $value;
+                    continue;
                 }
+                $record = is_string($value) ? ['country' => ['iso_code' => $value]] : $value;
+                $encoded = self::encode($record, $data, $offsets, $shareRecords);
+                $records[] = $nodeCount + 16 + strlen($data);
+                $data .= $encoded;
             }
             $tree .= self::node($records[0], $records[1], $recordSize);
         }
@@ -97,7 +94,7 @@ final class MmdbBuilder
 
     public static function map(array $entries): string
     {
-        $encoded = chr(0xE0 | count($entries));
+        $encoded = self::header(7, count($entries));
         foreach ($entries as $key => $value) {
             $encoded .= self::string($key).$value;
         }
@@ -106,7 +103,7 @@ final class MmdbBuilder
 
     public static function string(string $value): string
     {
-        return chr(0x40 | strlen($value)).$value;
+        return self::header(2, strlen($value)).$value;
     }
 
     public static function pointer(int $offset): string
@@ -117,6 +114,42 @@ final class MmdbBuilder
     public static function epoch(int $value): string
     {
         return "\x08\x02".pack('J', $value);
+    }
+
+    private static function encode(mixed $value, string &$data, array &$offsets, bool $share): string
+    {
+        if (is_array($value)) {
+            $encoded = self::header(7, count($value));
+            foreach ($value as $key => $entry) {
+                $encoded .= self::encode((string) $key, $data, $offsets, $share);
+                $encoded .= self::encode($entry, $data, $offsets, $share);
+            }
+        } elseif (is_int($value)) {
+            return "\xC4".pack('N', $value);
+        } elseif (is_bool($value)) {
+            return chr((int) $value)."\x07";
+        } else {
+            $encoded = self::string($value);
+        }
+
+        if (!$share) {
+            return $encoded;
+        }
+        if (!isset($offsets[$encoded])) {
+            $offsets[$encoded] = strlen($data);
+            $data .= $encoded;
+        }
+        return self::pointer($offsets[$encoded]);
+    }
+
+    private static function header(int $type, int $size): string
+    {
+        $type <<= 5;
+        return match (true) {
+            $size < 29 => chr($type | $size),
+            $size < 285 => chr($type | 29).chr($size - 29),
+            default => chr($type | 30).pack('n', $size - 285),
+        };
     }
 
     private static function bit(string $address, int $position): int

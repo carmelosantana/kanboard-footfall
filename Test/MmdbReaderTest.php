@@ -75,6 +75,91 @@ final class MmdbReaderTest extends FootfallTestCase
         }
     }
 
+    public function testDbIpRecordWithSharedNamesAndKeys(): void
+    {
+        $file = $this->geoFixtureDir().'/dbip.mmdb';
+        $languages = ['en', 'de', 'es', 'fr', 'ja', 'pt-BR', 'ru', 'zh-CN', 'it', 'ko'];
+        MmdbBuilder::write($file, ['8.8.8.0/24' => [
+            'continent' => [
+                'code' => 'NA',
+                'geoname_id' => 6255149,
+                'names' => array_fill_keys($languages, 'North America'),
+            ],
+            'country' => [
+                'geoname_id' => 6252001,
+                'is_in_european_union' => false,
+                'iso_code' => 'US',
+                'names' => array_fill_keys($languages, 'United States'),
+            ],
+        ]], type: 'DBIP-Country-Lite', shareRecords: true);
+        $reader = new MmdbReader($file);
+        $this->assertSame('US', $reader->country('8.8.8.8'));
+    }
+
+    public function testCountryCodeVariants(): void
+    {
+        $file = $this->geoFixtureDir().'/variants.mmdb';
+        foreach ([
+            ['US', ['country' => ['iso_code' => 'US'], 'country_code' => 'US']],
+            ['DE', ['registered_country' => ['iso_code' => 'DE']]],
+            ['AU', ['country_code' => 'AU']],
+            ['US', ['country' => ['iso_code' => 'us']]],
+            ['', ['country' => ['iso_code' => 'USA']]],
+            ['AU', ['country' => ['iso_code' => false], 'country_code' => 'au']],
+        ] as [$expected, $data]) {
+            MmdbBuilder::write($file, ['8.8.8.0/24' => $data], type: 'Country (compat=GeoLite2-Country)');
+            $reader = new MmdbReader($file);
+            $this->assertSame($expected, $reader->country('8.8.8.8'));
+            $reader->close();
+        }
+    }
+
+    public function testSkipsUnselectedPointerTargets(): void
+    {
+        $file = $this->geoFixtureDir().'/ignored-pointer.mmdb';
+        // The unrelated pointers lead back to their enclosing map.
+        file_put_contents($file, $this->database(MmdbBuilder::map([
+            'continent' => MmdbBuilder::pointer(0),
+            'country' => MmdbBuilder::map([
+                'iso_code' => MmdbBuilder::string('US'),
+                'names' => MmdbBuilder::pointer(0),
+            ]),
+            'country_code' => MmdbBuilder::string('AU'),
+        ])));
+        $reader = new MmdbReader($file);
+        $this->assertSame('US', $reader->country('8.8.8.8'));
+    }
+
+    public function testRejectsExtendedTypeBelowEight(): void
+    {
+        $file = $this->geoFixtureDir().'/invalid-type.mmdb';
+        $data = "\x01\x00".substr(MmdbBuilder::country('US'), 1);
+        file_put_contents($file, $this->database($data));
+        $reader = new MmdbReader($file);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Invalid MaxMind DB extended type');
+        $reader->country('8.8.8.8');
+    }
+
+    public function testRejectsRecordWithSixHundredKeysWithinBudget(): void
+    {
+        $file = $this->geoFixtureDir().'/value-budget.mmdb';
+        $data = ['country' => ['iso_code' => 'US']];
+        for ($index = 1; $index < 600; ++$index) {
+            $data['key'.$index] = false;
+        }
+        MmdbBuilder::write($file, ['8.8.8.0/24' => $data]);
+        $reader = new MmdbReader($file);
+        $start = hrtime(true);
+        try {
+            $reader->country('8.8.8.8');
+            $this->fail('Accepted a record with 600 keys');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('value', $exception->getMessage());
+            $this->assertLessThan(2_000_000_000, hrtime(true) - $start);
+        }
+    }
+
     public function testHostileFilesFailWithinBudget(): void
     {
         $file = $this->geoFixtureDir().'/hostile.mmdb';
@@ -96,7 +181,10 @@ final class MmdbReaderTest extends FootfallTestCase
             'cyclic pointer' => $this->database(MmdbBuilder::pointer(0)),
             'huge map' => $this->database("\xFF\xFF\xFF\xFF".str_repeat("\0", 1900)),
             'deep nesting' => $this->database($nested),
-            'more than 64 values' => $this->database("\x1D\x04\x25".str_repeat("\x00\x07", 66)),
+            'more than 512 skipped values' => $this->database(MmdbBuilder::map(array_fill_keys(
+                ['one', 'two', 'three'],
+                "\x1D\x04\x97".str_repeat("\x00\x07", 180)
+            ))),
             'string epoch' => $this->database($country, MmdbBuilder::metadata(1, 24, 4, MmdbBuilder::string('1764547200'))),
             'uint64 overflow' => $this->database($country, MmdbBuilder::metadata(1, 24, 4, "\x08\x02\x80".str_repeat("\0", 7))),
             'duplicate metadata key' => $this->database($country, "\xE6".substr($metadata, 1).MmdbBuilder::string('build_epoch').MmdbBuilder::epoch(1)),

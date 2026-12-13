@@ -82,14 +82,18 @@ final class MmdbReader
         $offset = $this->dataStart + $record - $nodeCount - strlen(self::SEPARATOR);
         $this->checkPointer($offset, $this->dataStart, $this->dataEnd);
         $remaining = Limits::READER_VALUES_MAX;
-        $data = $this->decode($offset, $this->dataStart, $this->dataEnd, $remaining);
-        if (!is_array($data)) {
-            return '';
-        }
+        $data = $this->decode($offset, $this->dataStart, $this->dataEnd, $remaining, select: [
+            'country' => ['iso_code' => true],
+            'registered_country' => ['iso_code' => true],
+            'country_code' => true,
+        ]);
 
         foreach ([$data['country']['iso_code'] ?? null, $data['registered_country']['iso_code'] ?? null, $data['country_code'] ?? null] as $code) {
-            if (is_string($code) && preg_match('/\A[A-Za-z]{2}\z/', $code)) {
-                return $code;
+            if (is_string($code)) {
+                $code = strtoupper($code);
+                if (preg_match('/\A[A-Z]{2}\z/', $code)) {
+                    return $code;
+                }
             }
         }
         return '';
@@ -153,13 +157,18 @@ final class MmdbReader
         return $this->unsigned(substr($node, $bit * $recordBytes, $recordBytes));
     }
 
+    /**
+     * Select a map's fields recursively, read a string (true), skip a value (false),
+     * or decode the full value for metadata (null).
+     */
     private function decode(
         int &$offset,
         int $start,
         int $end,
         int &$remaining,
         int $depth = 0,
-        int $pointerDepth = 0
+        int $pointerDepth = 0,
+        array|bool|null $select = null
     ): mixed {
         if (--$remaining < 0) {
             throw new RuntimeException('MaxMind DB value limit exceeded');
@@ -182,10 +191,16 @@ final class MmdbReader
             };
             $target = $start + $relative;
             $this->checkPointer($target, $start, $end);
-            return $this->decode($target, $start, $end, $remaining, $depth, $pointerDepth + 1);
+            if ($select === false) {
+                return null;
+            }
+            return $this->decode($target, $start, $end, $remaining, $depth, $pointerDepth + 1, $select);
         }
         if ($type === 0) {
             $type = 7 + ord($this->take($offset, 1, $end));
+            if ($type < 8) {
+                throw new RuntimeException('Invalid MaxMind DB extended type');
+            }
         }
         $size = match ($size) {
             29 => 29 + $this->unsigned($this->take($offset, 1, $end)),
@@ -194,6 +209,9 @@ final class MmdbReader
             default => $size,
         };
 
+        if ((is_array($select) && $type !== 7) || ($select === true && $type !== 2)) {
+            $select = false;
+        }
         if ($type === 7 || $type === 11) {
             if ($depth >= 16) {
                 throw new RuntimeException('MaxMind DB container nesting is too deep');
@@ -203,28 +221,61 @@ final class MmdbReader
             if ($items > $remaining || $items > $end - $offset) {
                 throw new RuntimeException('MaxMind DB container exceeds its value or section bounds');
             }
-            $values = [];
-            for ($index = 0; $index < $size; ++$index) {
-                if ($map) {
-                    $key = $this->decode($offset, $start, $end, $remaining, $depth + 1);
-                    if (!is_string($key) || array_key_exists($key, $values)) {
-                        throw new RuntimeException('Invalid or duplicate MaxMind DB map key');
-                    }
-                    $values[$key] = $this->decode($offset, $start, $end, $remaining, $depth + 1);
-                } else {
-                    $values[] = $this->decode($offset, $start, $end, $remaining, $depth + 1);
+            if ($select === false) {
+                for ($index = 0; $index < $items; ++$index) {
+                    $this->decode($offset, $start, $end, $remaining, $depth + 1, select: false);
                 }
+                return null;
             }
-            return $values;
+            return $this->decodeContainer($offset, $start, $end, $remaining, $depth + 1, $size, $map, $select);
         }
 
-        return $this->scalar($type, $size, $offset, $end);
+        return $this->scalar($type, $size, $offset, $end, $select === false);
     }
 
-    private function scalar(int $type, int $size, int &$offset, int $end): mixed
+    private function decodeContainer(
+        int &$offset,
+        int $start,
+        int $end,
+        int &$remaining,
+        int $depth,
+        int $size,
+        bool $map,
+        ?array $fields
+    ): array {
+        $values = [];
+        for ($index = 0; $index < $size; ++$index) {
+            if (!$map) {
+                $values[] = $this->decode($offset, $start, $end, $remaining, $depth);
+                continue;
+            }
+            if ($fields === []) {
+                $this->decode($offset, $start, $end, $remaining, $depth, select: false);
+                $this->decode($offset, $start, $end, $remaining, $depth, select: false);
+                continue;
+            }
+
+            $key = $this->decode($offset, $start, $end, $remaining, $depth, select: $fields === null ? null : true);
+            if (!is_string($key) || ($fields === null && array_key_exists($key, $values))) {
+                throw new RuntimeException('Invalid or duplicate MaxMind DB map key');
+            }
+            $select = $fields === null ? null : ($fields[$key] ?? false);
+            $value = $this->decode($offset, $start, $end, $remaining, $depth, select: $select);
+            if ($fields === null || $value !== null) {
+                $values[$key] = $value;
+                unset($fields[$key]);
+            }
+        }
+        return $values;
+    }
+
+    private function scalar(int $type, int $size, int &$offset, int $end, bool $skip): mixed
     {
         switch ($type) {
             case 2: // UTF-8 string
+                if ($skip) {
+                    break;
+                }
                 $string = $this->take($offset, $size, $end);
                 if (!mb_check_encoding($string, 'UTF-8')) {
                     throw new RuntimeException('Invalid MaxMind DB UTF-8 string');
@@ -237,23 +288,27 @@ final class MmdbReader
                 if ($size > $width) {
                     throw new RuntimeException('Invalid MaxMind DB integer width');
                 }
+                if ($skip) {
+                    break;
+                }
                 return $this->unsigned($this->take($offset, $size, $end));
             case 14: // boolean size carries the value
                 if ($size > 1) {
                     throw new RuntimeException('Invalid MaxMind DB boolean');
                 }
-                return $size === 1;
+                return $skip ? null : $size === 1;
             case 3: // double
             case 4: // bytes
             case 8: // int32
             case 10: // uint128
             case 15: // float
-                $this->checkRead($offset, $size, $end);
-                $offset += $size;
-                return null;
+                break;
             default:
                 throw new RuntimeException('Unsupported MaxMind DB value type');
         }
+        $this->checkRead($offset, $size, $end);
+        $offset += $size;
+        return null;
     }
 
     private function unsigned(string $bytes): int
