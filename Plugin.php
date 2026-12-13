@@ -5,6 +5,8 @@ namespace Kanboard\Plugin\Footfall;
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Footfall\Model\Collector;
+use Kanboard\Plugin\Footfall\Model\Geo\CurlFetcher;
+use Kanboard\Plugin\Footfall\Model\Geo\Installer;
 use Kanboard\Plugin\Footfall\Model\Geo\Lookup;
 use Kanboard\Plugin\Footfall\Model\Geo\Paths;
 use Kanboard\Plugin\Footfall\Model\Ingest;
@@ -21,6 +23,8 @@ final class Plugin extends Base
         $this->container['footfallSites'] = static fn (Container $container): Sites => new Sites($container);
         $this->container['footfallStats'] = static fn (Container $container): Stats => new Stats($container);
         $this->container['footfallGeoPaths'] = static fn (Container $container): Paths => new Paths($container);
+        $this->container['footfallFetcher'] = static fn (): CurlFetcher => new CurlFetcher();
+        $this->container['footfallInstaller'] = static fn (Container $container): Installer => new Installer($container);
         $this->container['footfallLookup'] = static fn (Container $container): Lookup => new Lookup($container);
         $this->container['footfallIngest'] = static fn (Container $container): Ingest => new Ingest($container);
         $this->container['footfallCollector'] = static fn (Container $container): Collector => new Collector($container);

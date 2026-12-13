@@ -37,23 +37,47 @@ final class Paths extends Base
         return $this->dir().'/'.self::CANDIDATE;
     }
 
+    public function lock(): string
+    {
+        return $this->dir().'/.lock';
+    }
+
+    public function previousCopy(): string
+    {
+        return $this->dir().'/previous.tmp';
+    }
+
+    public function rollbackTemp(): string
+    {
+        return $this->dir().'/rollback.tmp';
+    }
+
+    public function prepareLock(): bool
+    {
+        $dir = $this->dir();
+        return !is_link($dir)
+            && (is_dir($dir) || @mkdir($dir, 0700, true) || is_dir($dir))
+            && !is_link($this->lock())
+            && (!file_exists($this->lock()) || is_file($this->lock()));
+    }
+
     public function ensure(): bool
     {
         $dir = $this->dir();
-        if (is_link($dir) || (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir))) {
-            return false;
-        }
-        if (is_link($dir) || !is_writable($dir)) {
+        if (!$this->prepareLock() || !is_writable($dir)) {
             return false;
         }
 
-        foreach ([self::LIVE, self::PREV, self::PART, self::CANDIDATE, '.lock', ...array_keys(self::PROTECTION)] as $name) {
-            if (is_link($dir.'/'.$name)) {
+        foreach ([$this->live(), $this->prev(), $this->part(), $this->candidate(), $this->previousCopy(), $this->rollbackTemp()] as $file) {
+            if (is_link($file) || (file_exists($file) && !is_file($file))) {
                 return false;
             }
         }
         foreach (self::PROTECTION as $name => $contents) {
             $path = $dir.'/'.$name;
+            if (is_link($path) || (file_exists($path) && !is_file($path))) {
+                return false;
+            }
             $stream = @fopen($path, 'xb');
             if ($stream !== false) {
                 $written = @fwrite($stream, $contents);

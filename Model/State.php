@@ -14,13 +14,13 @@ final class State extends Base
         return $value === false ? $default : $value;
     }
 
-    public function set(string $name, string $value): void
+    public function set(string $name, string $value): bool
     {
         if ($this->storedValue($name) === false && $this->insert($name, $value)) {
-            return;
+            return true;
         }
 
-        $this->db->table(self::TABLE)->eq('name', $name)->update(['value' => $value]);
+        return $this->db->table(self::TABLE)->eq('name', $name)->update(['value' => $value]);
     }
 
     public function compareAndSet(string $name, string $expected, string $value): bool

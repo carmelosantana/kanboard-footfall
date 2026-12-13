@@ -10,6 +10,7 @@ final class MmdbReader
 {
     private const MARKER = "\xAB\xCD\xEFMaxMind.com";
     private const SEPARATOR = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    private const RECORD_SCAN_MAX = 512;
     private const METADATA_MAX = 128 * 1024;
 
     /** @var resource|null */
@@ -81,12 +82,14 @@ final class MmdbReader
 
         $offset = $this->dataStart + $record - $nodeCount - strlen(self::SEPARATOR);
         $this->checkPointer($offset, $this->dataStart, $this->dataEnd);
-        $remaining = Limits::READER_VALUES_MAX;
+        // Finding selected fields can also require traversing unrelated inline values.
+        $remaining = self::RECORD_SCAN_MAX;
+        $decodeBudget = Limits::READER_VALUES_MAX;
         $data = $this->decode($offset, $this->dataStart, $this->dataEnd, $remaining, select: [
             'country' => ['iso_code' => true],
             'registered_country' => ['iso_code' => true],
             'country_code' => true,
-        ]);
+        ], decodeBudget: $decodeBudget);
 
         foreach ([$data['country']['iso_code'] ?? null, $data['registered_country']['iso_code'] ?? null, $data['country_code'] ?? null] as $code) {
             if (is_string($code)) {
@@ -168,9 +171,10 @@ final class MmdbReader
         int &$remaining,
         int $depth = 0,
         int $pointerDepth = 0,
-        array|bool|null $select = null
+        array|bool|null $select = null,
+        ?int &$decodeBudget = null
     ): mixed {
-        if (--$remaining < 0) {
+        if (--$remaining < 0 || ($select !== false && $decodeBudget !== null && --$decodeBudget < 0)) {
             throw new RuntimeException('MaxMind DB value limit exceeded');
         }
 
@@ -194,7 +198,7 @@ final class MmdbReader
             if ($select === false) {
                 return null;
             }
-            return $this->decode($target, $start, $end, $remaining, $depth, $pointerDepth + 1, $select);
+            return $this->decode($target, $start, $end, $remaining, $depth, $pointerDepth + 1, $select, $decodeBudget);
         }
         if ($type === 0) {
             $type = 7 + ord($this->take($offset, 1, $end));
@@ -227,7 +231,7 @@ final class MmdbReader
                 }
                 return null;
             }
-            return $this->decodeContainer($offset, $start, $end, $remaining, $depth + 1, $size, $map, $select);
+            return $this->decodeContainer($offset, $start, $end, $remaining, $depth + 1, $size, $map, $select, $decodeBudget);
         }
 
         return $this->scalar($type, $size, $offset, $end, $select === false);
@@ -241,12 +245,13 @@ final class MmdbReader
         int $depth,
         int $size,
         bool $map,
-        ?array $fields
+        ?array $fields,
+        ?int &$decodeBudget
     ): array {
         $values = [];
         for ($index = 0; $index < $size; ++$index) {
             if (!$map) {
-                $values[] = $this->decode($offset, $start, $end, $remaining, $depth);
+                $values[] = $this->decode($offset, $start, $end, $remaining, $depth, decodeBudget: $decodeBudget);
                 continue;
             }
             if ($fields === []) {
@@ -255,12 +260,12 @@ final class MmdbReader
                 continue;
             }
 
-            $key = $this->decode($offset, $start, $end, $remaining, $depth, select: $fields === null ? null : true);
+            $key = $this->decode($offset, $start, $end, $remaining, $depth, select: $fields === null ? null : true, decodeBudget: $decodeBudget);
             if (!is_string($key) || ($fields === null && array_key_exists($key, $values))) {
                 throw new RuntimeException('Invalid or duplicate MaxMind DB map key');
             }
             $select = $fields === null ? null : ($fields[$key] ?? false);
-            $value = $this->decode($offset, $start, $end, $remaining, $depth, select: $select);
+            $value = $this->decode($offset, $start, $end, $remaining, $depth, select: $select, decodeBudget: $decodeBudget);
             if ($fields === null || $value !== null) {
                 $values[$key] = $value;
                 unset($fields[$key]);

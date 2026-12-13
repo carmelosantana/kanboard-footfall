@@ -9,6 +9,12 @@ final class Lookup extends Base
 {
     private ?MmdbReader $reader = null;
 
+    public function clearReader(): void
+    {
+        $this->reader?->close();
+        $this->reader = null;
+    }
+
     public function country(string $ip, array $server = []): string
     {
         try {
