@@ -26,7 +26,7 @@ final class FootfallCollectController extends BaseController
         ] as $key) {
             $value = $this->request->getServerVariable($key);
             // Request returns an empty string for both missing and empty headers.
-            if ($value !== '' || filter_has_var(INPUT_SERVER, $key)) {
+            if ($value !== '' || $this->hasServerVariable($key)) {
                 $server[$key] = $value;
             }
         }
@@ -45,5 +45,11 @@ final class FootfallCollectController extends BaseController
         $this->response->withStatusCode($result['status'])->withBody('');
         header_remove('Set-Cookie');
         $this->response->send();
+    }
+
+    protected function hasServerVariable(string $key): bool
+    {
+        // Kanboard's Request has no presence accessor and uses $_SERVER for live requests.
+        return array_key_exists($key, $_SERVER);
     }
 }

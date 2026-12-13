@@ -25,8 +25,12 @@ final class State extends Base
 
     public function compareAndSet(string $name, string $expected, string $value, string $missing = ''): bool
     {
-        $update = $this->db->getConnection()->prepare('UPDATE footfall_state SET value = ? WHERE name = ? AND value = ?');
-        $update->execute([$value, $name, $expected]);
+        // The length checks make comparisons exact under MySQL's space-padding collation.
+        $update = $this->db->getConnection()->prepare(
+            'UPDATE footfall_state SET value = ?
+             WHERE name = ? AND LENGTH(name) = LENGTH(?) AND value = ? AND LENGTH(value) = LENGTH(?)'
+        );
+        $update->execute([$value, $name, $name, $expected, $expected]);
         if ($update->rowCount() > 0) {
             return true;
         }
@@ -34,7 +38,11 @@ final class State extends Base
             return false;
         }
 
-        $stored = $this->storedValue($name);
+        $row = $this->db->table(self::TABLE)->eq('name', $name)->findOne();
+        if ($row !== null && $row['name'] !== $name) {
+            return false;
+        }
+        $stored = $row['value'] ?? false;
         // MariaDB reports zero changed rows when the assignment leaves the value alone.
         if ($expected === $value && $stored === $expected) {
             return true;

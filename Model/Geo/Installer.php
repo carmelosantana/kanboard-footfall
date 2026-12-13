@@ -487,37 +487,66 @@ final class Installer extends Base
 
         $paths = $this->footfallGeoPaths;
         $candidate = $paths->candidate();
+        if ($state['activating']) {
+            if (!$this->restorePrevious()) {
+                $this->fail($state, t('Could not restore the previous country database. Check folder permissions and retry.'));
+                return;
+            }
+            $state['activating'] = false;
+            if ($this->hasFile($candidate)) {
+                $state['step'] = 'verify';
+                $this->save($state);
+                return;
+            }
+        }
         if (!$this->hasFile($candidate)) {
             $this->fail($state, t('The verified country database is missing. Retry the install.'));
             return;
         }
-        if ($state['activating'] || !$this->matchesFile($candidate, $state['sha256'])) {
+        if (!$this->matchesFile($candidate, $state['sha256'])) {
             $state['step'] = 'verify';
-            $state['activating'] = false;
             $this->save($state);
             return;
         }
 
         $live = $paths->live();
-        if ($this->hasFile($live)) {
-            $backup = $paths->previousCopy();
-            if (!@copy($live, $backup) || !@rename($backup, $paths->prev())) {
-                $this->discard($backup);
+        $previous = $paths->prev();
+        $backup = $paths->previousCopy();
+        $savedPrevious = $paths->rollbackTemp();
+        $hadLive = $this->hasFile($live);
+        $hadPrevious = $hadLive && $this->hasFile($previous);
+        if ($hadLive) {
+            if ($this->hasFile($savedPrevious)) {
                 $this->fail($state, t('Could not back up the country database. Check disk space and permissions.'));
                 return;
             }
-            $state['prev_source'] = $state['live_source'] ?: $this->active();
-            $state['prev_etag'] = $state['live_etag'];
-            $state['prev_modified'] = $state['live_modified'];
+            if (($hadPrevious && !@copy($previous, $savedPrevious))
+                || !@copy($live, $backup) || !@rename($backup, $previous)) {
+                $this->discard($backup, $savedPrevious);
+                $this->fail($state, t('Could not back up the country database. Check disk space and permissions.'));
+                return;
+            }
         }
 
         $state['activating'] = true;
         $this->save($state);
-        if (!@rename($candidate, $live)) {
+        $rename = $this->container['footfallActivateRename'] ?? rename(...);
+        if (!@$rename($candidate, $live)) {
+            $state['activating'] = $hadLive && !$this->restorePrevious();
             $this->fail($state, t('Could not activate the country database. Check folder permissions and retry.'));
             return;
         }
         $this->finishActivation($state);
+    }
+
+    private function restorePrevious(): bool
+    {
+        $paths = $this->footfallGeoPaths;
+        $savedPrevious = $paths->rollbackTemp();
+        if ($this->hasFile($savedPrevious)) {
+            return @rename($savedPrevious, $paths->prev());
+        }
+        return $this->discard($paths->prev());
     }
 
     private function recoverActivation(array $state): bool
@@ -538,6 +567,12 @@ final class Installer extends Base
     private function finishActivation(array $state): void
     {
         $paths = $this->footfallGeoPaths;
+        if ($state['activating'] && $this->hasFile($paths->prev())) {
+            $state['prev_source'] = $state['live_source'] ?: $this->active();
+            $state['prev_etag'] = $state['live_etag'];
+            $state['prev_modified'] = $state['live_modified'];
+        }
+        $this->discard($paths->rollbackTemp());
         $now = $this->now();
         $this->footfallLookup->clearReader();
         $this->store('geo_active', $state['source']);

@@ -104,6 +104,21 @@ final class GeoControllerTest extends FootfallTestCase
         $this->assertSame([], $this->fetcher->calls);
     }
 
+    public function testChooseFlashesFailureWhenTheSourceCannotBeSaved(): void
+    {
+        $this->login('geo-admin', Role::APP_ADMIN);
+        $this->assertNotFalse(file_put_contents($this->container['footfallGeoDir'], 'not a directory'));
+        $response = $this->createMock(Response::class);
+        $response->expects($this->once())->method('redirect')->with($this->stringContains('action=index'));
+        $this->container['response'] = $response;
+        session_set('flash', []);
+        $this->pageRequest([], 'POST', ['source' => 'header', 'csrf_token' => $this->container['token']->getCSRFToken()]);
+        $this->controller->choose();
+        $this->assertSame([
+            'failure' => 'The country source could not be saved. Check that Kanboard&#039;s data folder is writable.',
+        ], session_get('flash'));
+    }
+
     public function testStatusExposesPublicFieldsAndMarksAllFiveSteps(): void
     {
         $state = $this->container['footfallInstaller']->start();

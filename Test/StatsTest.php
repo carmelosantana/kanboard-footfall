@@ -2,7 +2,10 @@
 
 namespace Kanboard\Plugin\Footfall\Test;
 
+use Kanboard\Plugin\Footfall\Model\Limits;
 use Kanboard\Plugin\Footfall\Model\Stats;
+use PDO;
+use PDOStatement;
 
 final class StatsTest extends FootfallTestCase
 {
@@ -83,9 +86,10 @@ final class StatsTest extends FootfallTestCase
         $this->assertTrue($this->stats->rollupDay($this->site, 20261212));
         $paths = $this->stats->top($this->site, '7d', 'path', $day, 202);
         $this->assertSame($rawPaths, $paths);
-        $this->assertCount(201, $paths);
+        $this->assertCount(Limits::TOP_LABELS, $paths);
         $this->assertSame(['label' => '(other)', 'views' => 1, 'visitors' => 1], $paths[0]);
-        $this->assertSame('/p199', $paths[200]['label']);
+        $this->assertSame('/p198', $paths[199]['label']);
+        $this->assertContains('/p199', array_column($this->daily(20261212), 'label'));
 
         $this->hit($this->site, $day, 1, '/p201');
         $this->hit($this->site, $day, 2, '/p201');
@@ -97,7 +101,69 @@ final class StatsTest extends FootfallTestCase
         $this->assertSame('/p000', $paths[1]['label']);
         $this->assertSame('/p199', $paths[2]['label']);
         $this->assertSame('/p201', $paths[3]['label']);
-        $this->assertSame('/p197', $paths[200]['label']);
+        $this->assertSame('/p196', $paths[199]['label']);
+    }
+
+    public function testRawAnalyticsLimitRowsReturnedBySql(): void
+    {
+        $now = strtotime('2026-12-12 20:00 UTC');
+        $pdo = $this->container['db']->getConnection();
+        $pdo->beginTransaction();
+        for ($label = 0; $label < 1500; ++$label) {
+            $this->hit($this->site, $now, $label + 1, sprintf('/p%04d', $label));
+        }
+        $pdo->commit();
+
+        $previousClass = $pdo->getAttribute(PDO::ATTR_STATEMENT_CLASS);
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [StatsStatementSpy::class]);
+        $raw = [];
+        try {
+            foreach (['24h', '7d'] as $range) {
+                StatsStatementSpy::$maximum = 0;
+                $raw[$range] = $paths = $this->stats->top($this->site, $range, 'path', $now);
+                $this->assertCount(Limits::TOP_SHOWN, $paths);
+                $this->assertLessThanOrEqual(Limits::TOP_SHOWN + 1, StatsStatementSpy::$maximum, $range);
+            }
+            StatsStatementSpy::$maximum = 0;
+            $this->assertSame(1500, $this->stats->totals($this->site, '24h', $now)['visitors']);
+            $this->assertLessThanOrEqual(1, StatsStatementSpy::$maximum);
+            StatsStatementSpy::$maximum = 0;
+            $this->assertTrue($this->stats->rollupDay($this->site, 20261212));
+            $this->assertLessThanOrEqual(Limits::TOP_LABELS + 1, StatsStatementSpy::$maximum);
+        } finally {
+            $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, $previousClass);
+        }
+
+        $paths = array_column(array_filter($this->daily(20261212), fn (array $row): bool => $row['dim'] === 'path'), null, 'label');
+        $this->assertCount(Limits::TOP_LABELS + 1, $paths);
+        $this->assertSame(1500, array_sum(array_column($paths, 'views')));
+        $this->assertSame(1300, (int) $paths['(other)']['views']);
+        $this->assertSame(1300, (int) $paths['(other)']['visitors']);
+        $this->assertSame(1300, $raw['7d'][0]['views']);
+        $this->assertSame($raw['7d'], $this->stats->top($this->site, '7d', 'path', $now));
+    }
+
+    public function testEventOnlyVisitorsAreNotVisits(): void
+    {
+        $now = strtotime('2026-12-12 20:00 UTC');
+        $this->hit($this->site, $now - 60, 1, '/article', 'signup');
+        $this->hit($this->site, $now, 1, '/article', 'signup');
+        foreach ([false, true] as $rolled) {
+            if ($rolled) {
+                $this->assertTrue($this->stats->rollupDay($this->site, 20261212));
+            }
+            foreach (['24h', '7d'] as $range) {
+                $this->assertSame(['visitors' => 0, 'views' => 0, 'bounce_rate' => 0, 'visit_seconds' => 0],
+                    $this->stats->totals($this->site, $range, $now));
+                $this->assertSame(0, array_sum(array_column($this->stats->series($this->site, $range, $now), 'visitors')));
+                $this->assertSame([['label' => 'signup', 'views' => 2, 'visitors' => 1]],
+                    $this->stats->top($this->site, $range, 'event', $now));
+            }
+        }
+        $this->assertTrue($this->stats->rollupDay($this->site, 20261212));
+        $this->container['db']->table('footfall_events')->eq('site_id', $this->site)->remove();
+        $this->assertFalse($this->stats->rollupDay($this->site, 20261212));
+        $this->assertTrue($this->stats->hasData($this->site));
     }
 
     public function testGracePeriodAndMaintenanceDeadline(): void
@@ -198,5 +264,34 @@ final class StatsTest extends FootfallTestCase
     private function daily(int $day): array
     {
         return $this->container['db']->table('footfall_daily')->eq('site_id', $this->site)->eq('day', $day)->orderBy('dim')->orderBy('label')->findAll();
+    }
+}
+
+final class StatsStatementSpy extends PDOStatement
+{
+    public static int $maximum = 0;
+    private int $rows = 0;
+
+    public function execute(?array $params = null): bool
+    {
+        $this->rows = 0;
+        return parent::execute($params);
+    }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+    {
+        $row = parent::fetch($mode, $cursorOrientation, $cursorOffset);
+        if ($row !== false) {
+            self::$maximum = max(self::$maximum, ++$this->rows);
+        }
+        return $row;
+    }
+
+    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array
+    {
+        $rows = parent::fetchAll($mode, ...$args);
+        $this->rows += count($rows);
+        self::$maximum = max(self::$maximum, $this->rows);
+        return $rows;
     }
 }

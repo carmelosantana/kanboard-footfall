@@ -6,6 +6,12 @@ use KanboardTests\units\Base;
 
 final class SchemaTest extends Base
 {
+    public function testMysqlSchemaUsesCollationsAvailableOnMysqlAndMariaDb(): void
+    {
+        $schema = (string) file_get_contents(__DIR__.'/../Schema/Mysql.php');
+        $this->assertStringNotContainsString('nopad', strtolower($schema));
+    }
+
     public function testCountryColumnPreservesEmptyStrings(): void
     {
         foreach (['Sqlite', 'Mysql', 'Postgres'] as $driver) {

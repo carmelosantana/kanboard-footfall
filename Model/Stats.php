@@ -17,13 +17,15 @@ final class Stats extends Base
     private const HOUR = 3600;
     private const DAY = 86400;
     private const EMPTY_TOTAL = ['views' => 0, 'visitors' => 0, 'bounces' => 0, 'seconds' => 0];
+    private const OTHER = '(other)';
     private const VIEW_COUNT = 'SUM(CASE WHEN kind = 0 THEN 1 ELSE 0 END)';
 
     public function rollupDay(int $siteId, int $day): bool
     {
         return $this->withSiteWrite($siteId, function () use ($siteId, $day): bool {
             $total = $this->rawTotal($siteId, 'day = ?', [$day]);
-            if ($total['visitors'] === 0 && $this->isRolled($siteId, $day)) {
+            if ($total['visitors'] === 0 && $this->isRolled($siteId, $day)
+                && !$this->db->table('footfall_events')->eq('site_id', $siteId)->eq('day', $day)->exists()) {
                 return false;
             }
 
@@ -40,7 +42,7 @@ final class Stats extends Base
     private function rollupDimension(int $siteId, int $day, string $dim): void
     {
         $key = ['site_id' => $siteId, 'day' => $day, 'dim' => $dim];
-        foreach ($this->rawTop($siteId, $dim, 'day = ?', [$day], true) as $row) {
+        foreach ($this->rawTop($siteId, $dim, 'day = ?', [$day], Limits::TOP_LABELS) as $row) {
             $this->insertDaily($key + $row + self::EMPTY_TOTAL);
         }
     }
@@ -126,11 +128,16 @@ final class Stats extends Base
     {
         $series = [];
         if ($range === '24h') {
-            $sql = 'SELECT '.self::VIEW_COUNT.' AS views, COUNT(DISTINCT visitor) AS visitors
-                FROM footfall_events WHERE site_id = ? AND ts >= ? AND ts <= ?';
+            $start = self::hourStart($now);
+            $sql = 'SELECT '.self::VIEW_COUNT.' AS views, COUNT(DISTINCT CASE WHEN kind = 0 OR EXISTS (
+                    SELECT 1 FROM footfall_events AS view_hit
+                    WHERE view_hit.site_id = hit.site_id AND view_hit.day = hit.day AND view_hit.visitor = hit.visitor
+                        AND view_hit.kind = 0 AND view_hit.ts >= ? AND view_hit.ts <= ?
+                ) THEN visitor END) AS visitors
+                FROM footfall_events AS hit WHERE site_id = ? AND ts >= ? AND ts <= ?';
             $query = $this->db->getConnection()->prepare($sql);
-            for ($ts = self::hourStart($now); $ts <= $now; $ts += self::HOUR) {
-                $query->execute([$siteId, $ts, min($now, $ts + self::HOUR - 1)]);
+            for ($ts = $start; $ts <= $now; $ts += self::HOUR) {
+                $query->execute([$start, $now, $siteId, $ts, min($now, $ts + self::HOUR - 1)]);
                 $series[] = $this->labelRow(gmdate('H:00', $ts), $query->fetch(PDO::FETCH_ASSOC));
                 $query->closeCursor();
             }
@@ -144,38 +151,50 @@ final class Stats extends Base
 
     public function top(int $siteId, string $range, string $dim, int $now, int $limit = Limits::TOP_SHOWN): array
     {
+        $this->validateRange($range);
         if (!in_array($dim, self::DIMS, true)) {
             throw new InvalidArgumentException('Unknown Footfall dimension');
+        }
+
+        $limit = min($limit, Limits::TOP_LABELS);
+        if ($limit <= 0) {
+            return [];
         }
 
         $labels = [];
         if ($range === '24h') {
             $start = self::hourStart($now);
             for ($ts = self::floorTime($start, self::DAY); $ts <= $now; $ts += self::DAY) {
-                $rows = $this->rawTop($siteId, $dim, 'ts >= ? AND ts <= ?', [max($start, $ts), min($now, $ts + self::DAY - 1)], false);
+                $rows = $this->rawTop($siteId, $dim, 'ts >= ? AND ts <= ?', [max($start, $ts), min($now, $ts + self::DAY - 1)], $limit);
                 $this->addLabels($labels, $rows);
             }
         } else {
-            foreach ($this->dailyRange($siteId, $range, $dim, $now) as $rows) {
+            foreach ($this->dailyRange($siteId, $range, $dim, $now, $limit) as $rows) {
                 $this->addLabels($labels, $rows);
             }
         }
 
         $this->sortLabels($labels);
-        return array_slice(array_values($labels), 0, max(0, $limit));
+        return array_slice(array_values($labels), 0, $limit);
     }
 
     public function hasData(int $siteId): bool
     {
         return $this->db->table('footfall_events')->eq('site_id', $siteId)->exists()
-            || $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('dim', 'total')->gt('visitors', 0)->exists();
+            || $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('dim', 'total')->gt('visitors', 0)->exists()
+            || $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('dim', 'event')->exists();
     }
 
-    private function dailyRange(int $siteId, string $range, string $dim, int $now): iterable
+    private function validateRange(string $range): void
     {
         if (!in_array($range, self::RANGES, true)) {
             throw new InvalidArgumentException('Unknown Footfall range');
         }
+    }
+
+    private function dailyRange(int $siteId, string $range, string $dim, int $now, int $limit = Limits::TOP_LABELS): iterable
+    {
+        $this->validateRange($range);
         $today = self::floorTime($now, self::DAY);
         $start = $today - ((int) $range - 1) * self::DAY;
         $firstDay = self::day($start);
@@ -184,119 +203,121 @@ final class Stats extends Base
         $rawDays = $this->db->table('footfall_events')->eq('site_id', $siteId)
             ->gte('day', $firstDay)->lte('day', $lastDay)->groupBy('day')->findAllByColumn('day');
         $rawDays = array_fill_keys($rawDays, true);
-        $daily = $this->db->table('footfall_daily')->eq('site_id', $siteId)
-            ->gte('day', $firstDay)->lte('day', $lastDay)->in('dim', ['total', $dim])->findAll();
-        $rolled = $rows = [];
-        foreach ($daily as $row) {
-            if ($row['dim'] === 'total') {
-                $rolled[$row['day']] = true;
-            }
-            if ($row['dim'] === $dim) {
-                $rows[$row['day']][] = $row;
-            }
-        }
+        $totals = $this->db->table('footfall_daily')->eq('site_id', $siteId)
+            ->gte('day', $firstDay)->lte('day', $lastDay)->eq('dim', 'total')->findAll();
+        $totals = array_column($totals, null, 'day');
 
         for ($ts = $start; $ts <= $today; $ts += self::DAY) {
             $day = self::day($ts);
-            // Earlier rollups omitted browsers. Read the raw day when it is still retained.
-            if (isset($rawDays[$day]) && $dim === 'browser' && !isset($rows[$day])) {
-                yield $ts => $this->readRawDay($siteId, $day, $dim);
-            } elseif (isset($rolled[$day])) {
-                yield $ts => $rows[$day] ?? [];
-            } elseif (isset($rawDays[$day])) {
-                yield $ts => $this->readRawDay($siteId, $day, $dim);
-            } else {
-                yield $ts => $dim === 'total' ? [self::EMPTY_TOTAL] : [];
+            if ($dim === 'total' && isset($totals[$day])) {
+                yield $ts => [$totals[$day]];
+                continue;
             }
+            if (isset($totals[$day])) {
+                $rolled = $this->rolledDimension($siteId, $day, $dim, $limit);
+                // Earlier rollups omitted browsers. Read the raw day when it is still retained.
+                if ($dim !== 'browser' || $rolled !== [] || !isset($rawDays[$day])) {
+                    yield $ts => $rolled;
+                    continue;
+                }
+            }
+            yield $ts => isset($rawDays[$day])
+                ? $this->readRawDay($siteId, $day, $dim, $limit)
+                : ($dim === 'total' ? [self::EMPTY_TOTAL] : []);
         }
     }
 
-    private function readRawDay(int $siteId, int $day, string $dim): array
+    private function rolledDimension(int $siteId, int $day, string $dim, int $limit): array
+    {
+        $rows = $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->eq('dim', $dim)
+            ->neq('label', self::OTHER)->orderBy('views', 'DESC')->orderBy('label')->limit($limit)->findAll();
+        $other = $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->eq('dim', $dim)
+            ->eq('label', self::OTHER)->findOne();
+        return $other === null ? $rows : [...$rows, $other];
+    }
+
+    private function readRawDay(int $siteId, int $day, string $dim, int $limit): array
     {
         if ($dim === 'total') {
             $total = $this->rawTotal($siteId, 'day = ?', [$day]);
-            if ($total['visitors'] > 0) {
-                return [$total];
+            if ($total['visitors'] === 0) {
+                // Maintenance may have rolled and pruned this day since the first read.
+                $rolled = $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)
+                    ->eq('dim', 'total')->findOne();
+                $total = $rolled ?? $total;
             }
-            $raw = [$total];
-        } else {
-            $raw = $this->rawTop($siteId, $dim, 'day = ?', [$day], true);
-            if ($raw !== []) {
-                return $raw;
-            }
+            return [$total];
         }
-        // Maintenance may have rolled and pruned this day since the first read.
-        return $this->rolledRows($siteId, $day, $dim) ?? $raw;
-    }
 
-    private function rolledRows(int $siteId, int $day, string $dim): ?array
-    {
-        $rows = $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)
-            ->in('dim', ['total', $dim])->findAll();
-        foreach ($rows as $row) {
-            if ($row['dim'] === 'total') {
-                return array_filter($rows, static fn (array $row): bool => $row['dim'] === $dim);
-            }
-        }
-        return null;
+        $rows = $this->rawTop($siteId, $dim, 'day = ?', [$day], $limit);
+        return $rows === [] ? $this->rolledDimension($siteId, $day, $dim, $limit) : $rows;
     }
 
     private function rawTotal(int $siteId, string $window, array $params): array
     {
         $query = $this->query(
-            'SELECT '.self::VIEW_COUNT.' AS views, MIN(ts) AS first_hit, MAX(ts) AS last_hit
-             FROM footfall_events WHERE site_id = ? AND '.$window.' GROUP BY day, visitor',
+            'SELECT SUM(views) AS views, COUNT(*) AS visitors,
+                SUM(CASE WHEN views = 1 THEN 1 ELSE 0 END) AS bounces,
+                SUM(CASE WHEN views > 1 THEN span ELSE 0 END) AS seconds
+             FROM (SELECT '.self::VIEW_COUNT.' AS views, MAX(ts) - MIN(ts) AS span
+                FROM footfall_events WHERE site_id = ? AND '.$window.'
+                GROUP BY day, visitor HAVING '.self::VIEW_COUNT.' > 0) AS visits',
             [$siteId, ...$params]
         );
-        $total = self::EMPTY_TOTAL;
-        while ($visit = $query->fetch(PDO::FETCH_ASSOC)) {
-            $views = (int) $visit['views'];
-            $total['views'] += $views;
-            ++$total['visitors'];
-            if ($views === 1) {
-                ++$total['bounces'];
-            } else {
-                $total['seconds'] += (int) $visit['last_hit'] - (int) $visit['first_hit'];
-            }
-        }
-        return $total;
+        return array_map('intval', $query->fetch(PDO::FETCH_ASSOC));
     }
 
-    private function rawTop(int $siteId, string $dim, string $window, array $params, bool $cap): array
+    private function rawTop(int $siteId, string $dim, string $window, array $params, int $limit): array
     {
         // Only the fixed dimension names select a column. Events count named hits.
         $column = $dim === 'event' ? 'name' : $dim;
         $where = 'site_id = ? AND kind = ? AND '.$window;
         $params = [$siteId, (int) ($dim === 'event'), ...$params];
+        $order = " GROUP BY $column ORDER BY COUNT(*) DESC, label ASC LIMIT ?";
         $query = $this->query(
             "SELECT $column AS label, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors
-             FROM footfall_events WHERE $where GROUP BY $column",
-            $params
+             FROM footfall_events WHERE $where".$order,
+            $params,
+            $limit
         );
         $rows = [];
+        $kept = [];
         while ($row = $query->fetch(PDO::FETCH_ASSOC)) {
             $label = $row['label'];
+            $kept[] = $label;
             $display = $label !== '' ? $label : match ($dim) {
                 'source' => '(direct)',
                 'country' => '(unknown)',
                 default => $label,
             };
-            $rows[$label] = $this->labelRow($display, $row);
+            $rows[] = $this->labelRow($display, $row);
         }
-        if (!$cap || count($rows) <= Limits::TOP_LABELS) {
-            return array_values($rows);
+        $query->closeCursor();
+        if (count($rows) < $limit) {
+            return $rows;
         }
 
-        $this->sortLabels($rows);
-        $kept = array_slice($rows, 0, Limits::TOP_LABELS, true);
-        $keptLabels = array_map('strval', array_keys($kept));
-        $placeholders = implode(', ', array_fill(0, count($keptLabels), '?'));
+        // Use the same overflow boundary for page reads and rollups.
+        if ($limit === Limits::TOP_LABELS) {
+            $excluded = implode(', ', array_fill(0, count($kept), '?'));
+            $otherParams = [...$params, ...$kept];
+            $otherLimit = null;
+        } else {
+            // The derived table keeps the unlimited set of discarded labels in SQL.
+            $excluded = "SELECT label FROM (SELECT $column AS label FROM footfall_events WHERE $where".$order.") AS kept";
+            $otherParams = [...$params, ...$params];
+            $otherLimit = Limits::TOP_LABELS;
+        }
         $other = $this->query(
             "SELECT COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors
-             FROM footfall_events WHERE $where AND $column NOT IN ($placeholders)",
-            [...$params, ...$keptLabels]
-        );
-        return [...array_values($kept), $this->labelRow('(other)', $other->fetch(PDO::FETCH_ASSOC))];
+             FROM footfall_events WHERE $where AND $column NOT IN ($excluded)",
+            $otherParams,
+            $otherLimit
+        )->fetch(PDO::FETCH_ASSOC);
+        if ((int) $other['views'] > 0) {
+            $rows[] = $this->labelRow(self::OTHER, $other);
+        }
+        return $rows;
     }
 
     private function sortLabels(array &$rows): void
@@ -347,10 +368,18 @@ final class Stats extends Base
         }
     }
 
-    private function query(string $sql, array $params): PDOStatement
+    private function query(string $sql, array $params, ?int $limit = null): PDOStatement
     {
         $query = $this->db->getConnection()->prepare($sql);
-        $query->execute($params);
+        if ($limit === null) {
+            $query->execute($params);
+            return $query;
+        }
+        foreach ($params as $index => $value) {
+            $query->bindValue($index + 1, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
+        }
+        $query->bindValue(count($params) + 1, $limit, PDO::PARAM_INT);
+        $query->execute();
         return $query;
     }
 

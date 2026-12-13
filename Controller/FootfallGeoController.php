@@ -32,8 +32,9 @@ final class FootfallGeoController extends BaseController
     {
         $this->requireForm();
         $source = $this->request->getRawValue('source');
-        if (is_string($source) && in_array($source, Sources::IDS, true)) {
-            $this->footfallInstaller->choose($source, install: true);
+        if (is_string($source) && in_array($source, Sources::IDS, true)
+            && !$this->footfallInstaller->choose($source, install: true)) {
+            $this->flash->failure(t("The country source could not be saved. Check that Kanboard's data folder is writable."));
         }
         $this->redirectToSettings();
     }

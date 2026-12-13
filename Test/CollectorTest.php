@@ -3,6 +3,8 @@
 namespace Kanboard\Plugin\Footfall\Test;
 
 use Error;
+use Kanboard\Core\Http\Response;
+use Kanboard\Plugin\Footfall\Controller\FootfallCollectController;
 use Kanboard\Plugin\Footfall\Model\Ingest;
 
 final class CollectorTest extends FootfallTestCase
@@ -31,6 +33,36 @@ final class CollectorTest extends FootfallTestCase
         $drops = $this->container['db']->table('footfall_drops')->findAll();
         $this->assertCount(1, $drops);
         $this->assertSame('body', $drops[0]['reason']);
+    }
+
+    public function testControllerPassesAnEmptyOriginOnlyWhenPresent(): void
+    {
+        $response = $this->createPartialMock(Response::class, ['send']);
+        $response->expects($this->exactly(2))->method('send');
+        $this->container['response'] = $response;
+        $server = $_SERVER;
+        $origins = [];
+        $ingest = $this->createMock(Ingest::class);
+        $ingest->expects($this->exactly(2))->method('record')->willReturnCallback(
+            static function (string $body, array $headers) use (&$origins): string {
+                $origins[] = $headers['HTTP_ORIGIN'] ?? null;
+                return 'domain';
+            }
+        );
+        $this->container['footfallIngest'] = $ingest;
+        $controller = new FootfallCollectController($this->container);
+        try {
+            // PHPUnit has already printed its banner in this CLI process.
+            unset($_SERVER['HTTP_ORIGIN']);
+            $this->pageRequest([], 'POST');
+            @$controller->collect();
+            $_SERVER['HTTP_ORIGIN'] = '';
+            $this->pageRequest([], 'POST', server: ['HTTP_ORIGIN' => '']);
+            @$controller->collect();
+        } finally {
+            $_SERVER = $server;
+        }
+        $this->assertSame([null, ''], $origins);
     }
 
     public function testHidesIngestFailure(): void

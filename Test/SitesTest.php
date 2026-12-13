@@ -116,6 +116,21 @@ final class SitesTest extends FootfallTestCase
         $this->assertTrue($db->table('footfall_drops')->eq('site_id', 0)->exists());
     }
 
+    public function testCompareAndSetChecksTrailingSpacesUnderSpacePaddedCollation(): void
+    {
+        $pdo = $this->container['db']->getConnection();
+        if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            // Model MySQL's space-padding comparison on the local test database.
+            $pdo->exec('CREATE TEMP TABLE footfall_state (name TEXT COLLATE RTRIM PRIMARY KEY, value TEXT COLLATE RTRIM)');
+        }
+        $state = $this->container['footfallState'];
+        $this->assertTrue($state->set('stamp', 'one '));
+        $this->assertFalse($state->compareAndSet('stamp', 'one', 'changed'));
+        $this->assertFalse($state->compareAndSet('stamp ', 'one ', 'changed'));
+        $this->assertTrue($state->compareAndSet('stamp', 'one ', 'one'));
+        $this->assertSame('one', $state->get('stamp'));
+    }
+
     public function testCompareAndSetRequiresAnExactExpectedValue(): void
     {
         $state = $this->container['footfallState'];

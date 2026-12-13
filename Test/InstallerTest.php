@@ -158,6 +158,43 @@ final class InstallerTest extends FootfallTestCase
         $this->assertFileDoesNotExist($this->paths->part());
     }
 
+    public function testActivationRenameFailurePreservesLiveAndGenuineRollback(): void
+    {
+        $live = $this->installDbip();
+        $this->assertTrue($this->installer->choose('sapics'));
+        $candidate = $this->database('CA', epoch: 1764547201);
+        $this->serveSapics($candidate);
+        $this->container['footfallActivateRename'] = $this->container->protect(
+            static fn (string $from, string $to): bool => false
+        );
+        $this->installer->start();
+        $state = $this->finish();
+        $this->assertSame('failed', $state['status']);
+        $this->assertFalse($state['has_prev']);
+        $this->assertFileDoesNotExist($this->paths->previousCopy());
+        $this->assertSame($live, file_get_contents($this->paths->live()));
+
+        unset($this->container['footfallActivateRename']);
+        $this->installer->start();
+        $this->assertSame('installed', $this->finish()['status']);
+        $this->assertSame($live, file_get_contents($this->paths->prev()));
+        $before = $this->privateState();
+        $this->serveSapics($this->database('GB', epoch: 1764547202));
+        $this->container['footfallActivateRename'] = $this->container->protect(
+            static fn (string $from, string $to): bool => false
+        );
+        $this->installer->start();
+        $state = $this->finish();
+        $this->assertSame('failed', $state['status']);
+        $this->assertTrue($state['has_prev']);
+        $this->assertSame($candidate, file_get_contents($this->paths->live()));
+        $this->assertSame($live, file_get_contents($this->paths->prev()));
+        $this->assertSame($before['prev_source'], $this->privateState()['prev_source']);
+        $this->assertFileDoesNotExist($this->paths->rollbackTemp());
+        $this->assertTrue($this->installer->rollback());
+        $this->assertSame('dbip', $this->installer->state()['active']);
+    }
+
     public function testVerificationFailuresPreserveLiveDatabase(): void
     {
         $live = $this->installDbip();

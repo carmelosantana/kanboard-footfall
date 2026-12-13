@@ -54,6 +54,8 @@ final class IngestTest extends FootfallTestCase
             [['r' => 'https://news.example/path'], '/pricing', ''],
             [['r' => 'www.news.example'], '/pricing', 'www.news.example'],
             [['p' => "/a\n\tb\u{0085}c#top?x=1"], '/abc', ''],
+            [['p' => '/article   ?q=1'], '/article', ''],
+            [['p' => '/'.str_repeat('x', 253).' tail'], '/'.str_repeat('x', 253), ''],
             [['p' => $path], '/'.str_repeat('界', 84), ''],
         ] as [$fields, $expectedPath, $expectedSource]) {
             $this->assertSame('stored', $this->record($fields));
@@ -74,7 +76,8 @@ final class IngestTest extends FootfallTestCase
         $this->assertSame('domain', $this->record([], ['HTTP_ORIGIN' => 'https://www.example.com']));
         $this->assertSame('domain', $this->record([], ['HTTP_ORIGIN' => '//example.com']));
         $this->assertSame('domain', $this->record(['h' => 'example.com:443']));
-        $this->assertSame(6, $this->drops('domain', $this->siteId));
+        $this->assertSame('domain', $this->record([], ['HTTP_ORIGIN' => '']));
+        $this->assertSame(7, $this->drops('domain', $this->siteId));
         $this->assertCount(1, $this->events());
     }
 
@@ -101,13 +104,17 @@ final class IngestTest extends FootfallTestCase
         $this->assertSame('body', $this->record(['p' => 'javascript:alert(1)']));
         $this->assertSame('body', $this->record(['n' => 'sign up!']));
         $this->assertSame('body', $this->record(['n' => '']));
-        $this->assertSame(3, $this->drops('body', $this->siteId));
+        $this->assertSame('body', $this->record(['n' => 'signup ']));
+        $this->assertSame('body', $this->record(['n' => str_repeat('a', 65)]));
+        $this->assertSame(5, $this->drops('body', $this->siteId));
         $this->assertSame([], $this->events());
 
         $this->assertSame('stored', $this->record(['n' => 'signup']));
         $row = $this->events()[0];
         $this->assertSame(1, (int) $row['kind']);
         $this->assertSame('signup', $row['name']);
+        $this->assertSame('stored', $this->record(['n' => 'a']));
+        $this->assertSame('stored', $this->record(['n' => 'a'.str_repeat(' ', 62).'Z']));
     }
 
     public function testDropsUnknownAndDisabledSitesBeforeCheckingDomain(): void

@@ -45,6 +45,6 @@ final class AccessMapTest extends FootfallTestCase
         $controller = new ReflectionClass(FootfallCollectController::class);
         $source = file_get_contents($controller->getFileName());
         $this->assertStringContainsString('->getServerVariable(', $source);
-        $this->assertStringNotContainsString('$_SERVER', $source);
+        $this->assertStringNotContainsString('filter_has_var(', $source);
     }
 }

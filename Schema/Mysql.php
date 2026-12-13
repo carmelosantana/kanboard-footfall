@@ -65,7 +65,7 @@ function version_1(PDO $pdo): void
     ) ENGINE=InnoDB CHARSET=utf8mb4');
 
     $pdo->exec('CREATE TABLE footfall_state (
-        name VARCHAR(40) COLLATE utf8mb4_nopad_bin NOT NULL PRIMARY KEY,
-        value TEXT COLLATE utf8mb4_nopad_bin NOT NULL
+        name VARCHAR(40) COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+        value TEXT COLLATE utf8mb4_bin NOT NULL
     ) ENGINE=InnoDB CHARSET=utf8mb4');
 }

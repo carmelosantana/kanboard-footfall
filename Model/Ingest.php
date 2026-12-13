@@ -40,7 +40,7 @@ class Ingest extends Base
 
         $path = preg_replace('/\p{Cc}/u', '', substr($hit->p, 0, strcspn($hit->p, '?#')));
         $isEvent = isset($hit->n);
-        if (!str_starts_with($path, '/') || ($isEvent && !preg_match('/\A[A-Za-z0-9][A-Za-z0-9 ._:-]{0,'.(Limits::NAME_MAX - 1).'}\z/', $hit->n))) {
+        if (!str_starts_with($path, '/') || ($isEvent && !preg_match('/\A[A-Za-z0-9](?:[A-Za-z0-9 ._:-]{0,'.(Limits::NAME_MAX - 2).'}[A-Za-z0-9._:-])?\z/', $hit->n))) {
             return $this->drop($siteId, $day, 'body');
         }
 
@@ -58,7 +58,7 @@ class Ingest extends Base
             'day' => $day,
             'visitor' => $visitor,
             'kind' => (int) $isEvent,
-            'path' => mb_strcut($path, 0, Limits::PATH_MAX, 'UTF-8'),
+            'path' => rtrim(mb_strcut($path, 0, Limits::PATH_MAX, 'UTF-8'), ' '),
             'source' => $this->source($hit->r ?? '', $hit->q ?? '', $domain),
             'device' => UserAgent::device($userAgent),
             'browser' => UserAgent::browser($userAgent),
