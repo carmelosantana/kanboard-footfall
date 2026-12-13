@@ -148,7 +148,8 @@ final class MmdbBuilder
         return match (true) {
             $size < 29 => chr($type | $size),
             $size < 285 => chr($type | 29).chr($size - 29),
-            default => chr($type | 30).pack('n', $size - 285),
+            $size < 65821 => chr($type | 30).pack('n', $size - 285),
+            default => chr($type | 31).substr(pack('N', $size - 65821), 1),
         };
     }
 

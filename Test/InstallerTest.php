@@ -43,6 +43,41 @@ final class InstallerTest extends FootfallTestCase
         $this->store = $this->container['footfallState'];
     }
 
+    public function testExistingGeoFolderIsMadePrivate(): void
+    {
+        $this->assertTrue(mkdir($this->paths->dir(), 0700));
+        $this->assertTrue(chmod($this->paths->dir(), 0777));
+        $this->assertTrue($this->paths->ensure());
+        $this->assertSame(0700, fileperms($this->paths->dir()) & 0777);
+    }
+
+    public function testPreflightRefusesSymlinkedPart(): void
+    {
+        $this->assertTrue($this->paths->ensure());
+        $target = $this->fixture.'/untouched';
+        file_put_contents($target, 'preserve');
+        $this->assertTrue(symlink($target, $this->paths->part()));
+
+        $this->assertFalse($this->paths->ensure());
+        $this->installer->start();
+        $state = $this->tick();
+        $this->assertSame('failed', $state['status']);
+        $this->assertSame('The country database folder must belong to the web server user and be private (0700).', $state['message']);
+        $this->assertSame('preserve', file_get_contents($target));
+        $this->assertSame([], $this->fetcher->calls);
+    }
+
+    public function testRefusesSymlinkedGeoParent(): void
+    {
+        $target = $this->fixture.'/target';
+        $parent = $this->fixture.'/footfall';
+        $this->assertTrue(mkdir($target));
+        $this->assertTrue(symlink($target, $parent));
+        $this->container['footfallGeoDir'] = $parent.'/geo';
+        $this->assertFalse($this->paths->ensure());
+        $this->assertFalse(is_dir($target.'/geo'));
+    }
+
     public function testFullInstallAndFallback(): void
     {
         $this->assertSame('dbip', $this->installer->state()['selected']);

@@ -84,7 +84,7 @@ final class CurlFetcher implements Fetcher
             }
 
             if ($file === null) {
-                $file = @fopen($toFile, $status === 206 ? 'ab' : 'wb');
+                $file = $base > 0 ? Paths::openPartForResume($toFile, $base) : Paths::openNewFile($toFile);
             }
             if ($file === false) {
                 return 0;
@@ -97,7 +97,7 @@ final class CurlFetcher implements Fetcher
         try {
             $result = $this->request($url, $seconds, false, $requestHeaders, $write, acceptPartial: true);
             if ($result['status'] === 200 && !$result['timeout'] && $file === null) {
-                $file = @fopen($toFile, 'wb');
+                $file = Paths::openNewFile($toFile);
                 if ($file === false) {
                     $result['status'] = 0;
                 }

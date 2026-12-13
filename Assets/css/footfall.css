@@ -135,7 +135,7 @@
 }
 
 .footfall-chart [data-chart-grid] {
-    stroke: var(--border, #403943);
+    stroke: var(--border, #d4d4d8);
 }
 
 .footfall-chart path {

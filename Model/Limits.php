@@ -24,4 +24,7 @@ final class Limits
     public const GEO_FREE_MIN = 67108864;
     public const GEO_REDIRECTS = 3;
     public const READER_VALUES_MAX = 64;
+    public const READER_KEY_MAX = 64;
+    public const READER_STRING_MAX = 64;
+    public const READER_BYTES_MAX = 4096;
 }

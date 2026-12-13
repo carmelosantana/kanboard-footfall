@@ -130,6 +130,72 @@ final class MmdbReaderTest extends FootfallTestCase
         $this->assertSame('US', $reader->country('8.8.8.8'));
     }
 
+    public function testSkipsLargeKeysWithoutAllocatingTheirBytes(): void
+    {
+        $file = $this->geoFixtureDir().'/long-key.mmdb';
+        MmdbBuilder::write($file, ['8.8.8.0/24' => [
+            str_repeat('k', 1024 * 1024) => 'unused',
+            'country' => ['iso_code' => 'US'],
+        ]]);
+        $reader = new MmdbReader($file);
+        memory_reset_peak_usage();
+        $before = memory_get_peak_usage();
+        $country = $reader->country('8.8.8.8');
+        $this->assertLessThan(512 * 1024, memory_get_peak_usage() - $before);
+        $this->assertSame('US', $country);
+    }
+
+    public function testRejectsLargeCountryStrings(): void
+    {
+        $file = $this->geoFixtureDir().'/long-country.mmdb';
+        MmdbBuilder::write($file, ['8.8.8.0/24' => str_repeat('U', 1024 * 1024)]);
+        $reader = new MmdbReader($file);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('MaxMind DB string limit exceeded');
+        $reader->country('8.8.8.8');
+    }
+
+    public function testRejectsLargeDatabaseTypes(): void
+    {
+        $file = $this->geoFixtureDir().'/long-type.mmdb';
+        foreach ([65, 1024 * 1024] as $size) {
+            MmdbBuilder::write($file, ['8.8.8.0/24' => 'US'], type: str_repeat('C', $size));
+            try {
+                new MmdbReader($file);
+                $this->fail('Accepted a database type of '.$size.' bytes');
+            } catch (RuntimeException $exception) {
+                // Metadata larger than the format's search window is rejected at the marker.
+                $this->assertStringContainsString($size === 65 ? 'string limit' : 'metadata marker', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testLookupHasAByteBudgetEvenForShortKeys(): void
+    {
+        $file = $this->geoFixtureDir().'/byte-budget.mmdb';
+        $entries = [];
+        for ($index = 0; $index < 57; ++$index) {
+            $entries[str_pad((string) $index, 64, 'k')] = '';
+        }
+        $entries['country'] = ['iso_code' => 'US'];
+        MmdbBuilder::write($file, ['8.8.8.0/24' => $entries]);
+        $reader = new MmdbReader($file);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('MaxMind DB byte limit exceeded');
+        $reader->country('8.8.8.8');
+    }
+
+    public function testSkipsUnselectedMetadataValues(): void
+    {
+        $file = $this->geoFixtureDir().'/metadata.mmdb';
+        $metadata = MmdbBuilder::metadata(1, 24, 4, MmdbBuilder::epoch(1));
+        $metadata = "\xE7".substr($metadata, 1)
+            .MmdbBuilder::string('description').MmdbBuilder::string(str_repeat('d', 8192))
+            .MmdbBuilder::string('languages')."\x01\x04".MmdbBuilder::string(str_repeat('l', 8192));
+        file_put_contents($file, $this->database(MmdbBuilder::country('US'), $metadata));
+        $this->assertSame('Test-Country', (new MmdbReader($file))->metadata()['database_type']);
+    }
+
     public function testRejectsExtendedTypeBelowEight(): void
     {
         $file = $this->geoFixtureDir().'/invalid-type.mmdb';

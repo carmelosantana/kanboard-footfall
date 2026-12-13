@@ -38,7 +38,11 @@ final class Plugin extends Base
         $this->container['footfallMaintenance'] = static fn (Container $container): Maintenance => new Maintenance($container);
 
         if (isset($this->container['api'])) {
-            $this->api->getProcedureHandler()->withObject(new Procedure($this->container));
+            $procedure = new Procedure($this->container);
+            $handler = $this->api->getProcedureHandler();
+            $handler->withCallback('getFootfallSites', static fn ($project_id = null) => $procedure->getFootfallSites($project_id));
+            $handler->withCallback('getFootfallStats', static fn ($site_id = null, $range = '7d') => $procedure->getFootfallStats($site_id, $range));
+            $handler->withCallback('getFootfallTop', static fn ($site_id = null, $range = '7d', $dimension = 'path') => $procedure->getFootfallTop($site_id, $range, $dimension));
         }
         if (isset($this->container['cli'])) {
             $this->container['cli']->add(new MaintainCommand($this->container));

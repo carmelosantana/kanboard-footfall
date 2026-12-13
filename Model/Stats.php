@@ -16,6 +16,7 @@ final class Stats extends Base
 
     private const HOUR = 3600;
     private const DAY = 86400;
+    private const MAINTENANCE_BATCH = 50;
     private const EMPTY_TOTAL = ['views' => 0, 'visitors' => 0, 'bounces' => 0, 'seconds' => 0];
     private const OTHER = '(other)';
     private const VIEW_COUNT = 'SUM(CASE WHEN kind = 0 THEN 1 ELSE 0 END)';
@@ -60,45 +61,65 @@ final class Stats extends Base
         $sites = $this->db->table('footfall_sites')->columns('id');
         $this->db->table('footfall_drops')->neq('site_id', 0)->notInSubquery('site_id', $sites)->remove();
 
-        // Days before the day containing the grace cutoff ended by that cutoff.
-        $days = $this->db->table('footfall_events')->lt('day', self::day($now - Limits::ROLLUP_GRACE))
-            ->columns('site_id', 'day')->groupBy('site_id', 'day')->orderBy('day')->orderBy('site_id')->findAll();
         $rolled = $pruned = 0;
-        foreach ($days as $row) {
-            $siteId = (int) $row['site_id'];
-            $day = (int) $row['day'];
-            if ($this->isRolled($siteId, $day)) {
-                continue;
-            }
-            if (time() >= $deadline) {
-                return $this->maintenanceResult('more', $rolled, $pruned);
-            }
-            $rolled += (int) $this->rollupDay($siteId, $day);
-        }
-
-        $cutoff = self::day($now - Limits::RAW_DAYS * self::DAY);
-        foreach ($days as $row) {
-            $day = (int) $row['day'];
-            if ($day >= $cutoff) {
-                break;
-            }
-            if (time() >= $deadline) {
-                return $this->maintenanceResult('more', $rolled, $pruned);
-            }
-            $siteId = (int) $row['site_id'];
-            $pruned += (int) $this->withSiteWrite($siteId, function () use ($siteId, $day): bool {
-                if (!$this->isRolled($siteId, $day)) {
-                    return false;
+        // Days before the day containing the grace cutoff ended by that cutoff.
+        $cutoffs = [
+            self::day($now - Limits::ROLLUP_GRACE),
+            self::day($now - Limits::RAW_DAYS * self::DAY),
+        ];
+        foreach ($cutoffs as $phase => $cutoff) {
+            $pruning = $phase === 1;
+            $day = $siteId = 0;
+            do {
+                $batch = $this->maintenanceBatch($cutoff, $pruning, $day, $siteId);
+                foreach ($batch as $row) {
+                    if (time() >= $deadline) {
+                        return $this->maintenanceResult('more', $rolled, $pruned);
+                    }
+                    $siteId = (int) $row['site_id'];
+                    $day = (int) $row['day'];
+                    if ($pruning) {
+                        $pruned += (int) $this->pruneDay($siteId, $day);
+                    } elseif (!$this->isRolled($siteId, $day)) {
+                        $rolled += (int) $this->rollupDay($siteId, $day);
+                    }
                 }
-                // Preserve browser counts from older rollups before their raw hits age out.
-                if (!$this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->eq('dim', 'browser')->exists()) {
-                    $this->rollupDimension($siteId, $day, 'browser');
+                $full = count($batch) === self::MAINTENANCE_BATCH;
+                if ($full && time() >= $deadline) {
+                    return $this->maintenanceResult('more', $rolled, $pruned);
                 }
-                return $this->db->table('footfall_events')->eq('site_id', $siteId)->eq('day', $day)->remove();
-            });
+            } while ($full);
         }
 
         return $this->maintenanceResult('done', $rolled, $pruned);
+    }
+
+    private function maintenanceBatch(int $cutoff, bool $pruning, int $day, int $siteId): array
+    {
+        $exists = $pruning ? 'EXISTS' : 'NOT EXISTS';
+        $sql = "SELECT e.site_id, e.day FROM footfall_events e
+                WHERE e.day < ? AND (e.day > ? OR (e.day = ? AND e.site_id > ?))
+                    AND $exists (
+                        SELECT 1 FROM footfall_daily d
+                        WHERE d.site_id = e.site_id AND d.day = e.day AND d.dim = ?
+                    )
+                GROUP BY e.day, e.site_id ORDER BY e.day, e.site_id LIMIT ?";
+        return $this->query($sql, [$cutoff, $day, $day, $siteId, 'total'], self::MAINTENANCE_BATCH)
+            ->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private function pruneDay(int $siteId, int $day): bool
+    {
+        return $this->withSiteWrite($siteId, function () use ($siteId, $day): bool {
+            if (!$this->isRolled($siteId, $day)) {
+                return false;
+            }
+            // Preserve browser counts from older rollups before their raw hits age out.
+            if (!$this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->eq('dim', 'browser')->exists()) {
+                $this->rollupDimension($siteId, $day, 'browser');
+            }
+            return $this->db->table('footfall_events')->eq('site_id', $siteId)->eq('day', $day)->remove();
+        });
     }
 
     public function totals(int $siteId, string $range, int $now): array

@@ -104,6 +104,37 @@ final class StatsTest extends FootfallTestCase
         $this->assertSame('/p196', $paths[199]['label']);
     }
 
+    public function testMaintenanceBatchesPendingAndPrunableSiteDays(): void
+    {
+        $now = strtotime('2026-12-12 20:00 UTC');
+        // All rows are old enough to be pruned once rolled up.
+        for ($index = 0; $index < 120; ++$index) {
+            $this->hit($this->site, $now - (31 + $index) * 86400, $index + 1, '/article');
+        }
+
+        $pdo = $this->container['db']->getConnection();
+        $previousClass = $pdo->getAttribute(PDO::ATTR_STATEMENT_CLASS);
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [StatsStatementSpy::class]);
+        try {
+            StatsStatementSpy::$maximum = 0;
+            $this->assertSame('more', $this->stats->maintain($now, 0)['status']);
+            $this->assertSame(50, StatsStatementSpy::$maximum);
+            $this->assertSame(0, $this->container['db']->table('footfall_daily')->count());
+            for ($index = 0; $index < 120; ++$index) {
+                $this->assertTrue($this->stats->rollupDay($this->site, (int) gmdate('Ymd', $now - (31 + $index) * 86400)));
+            }
+            StatsStatementSpy::$maximum = 0;
+            $this->assertSame('more', $this->stats->maintain($now, 0)['status']);
+            $this->assertSame(50, StatsStatementSpy::$maximum);
+            StatsStatementSpy::$maximum = 0;
+            $this->assertSame('done', $this->stats->maintain($now, PHP_INT_MAX)['status']);
+            $this->assertSame(50, StatsStatementSpy::$maximum);
+            $this->assertSame(0, $this->container['db']->table('footfall_events')->count());
+        } finally {
+            $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, $previousClass);
+        }
+    }
+
     public function testRawAnalyticsLimitRowsReturnedBySql(): void
     {
         $now = strtotime('2026-12-12 20:00 UTC');

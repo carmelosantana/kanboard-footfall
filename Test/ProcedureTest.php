@@ -3,6 +3,7 @@
 namespace Kanboard\Plugin\Footfall\Test;
 
 use JsonRPC\Exception\AccessDeniedException;
+use JsonRPC\Response\ResponseBuilder;
 use JsonRPC\Server;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Footfall\Api\Procedure;
@@ -49,6 +50,46 @@ final class ProcedureTest extends FootfallTestCase
         $this->assertSame('browser', $browser['dimension']);
         $this->assertSame([['label' => 'Firefox', 'views' => 1, 'visitors' => 1]], $browser['rows']);
         $this->assertPrivateKeysAbsent([$sites, $stats, $top, $browser]);
+    }
+
+    public function testServerDispatchesOnlyRegisteredProcedureNames(): void
+    {
+        $project = $this->project();
+        $site = $this->sites->create($project, 'Website', 'example.com', time());
+        $this->member($project, $this->login('rpc-member'));
+        $this->pageView($site, time());
+
+        $calls = [
+            ['getFootfallSites', ['project_id' => $project]],
+            ['getFootfallSites', [$project]],
+            ['getFootfallStats', ['site_id' => $site]],
+            ['getFootfallStats', [$site]],
+            ['getFootfallTop', ['site_id' => $site, 'dimension' => 'browser']],
+            ['getFootfallTop', [$site, '7d', 'browser']],
+            ['__construct', [[]]],
+            ['noSuchProcedure', []],
+        ];
+        $handler = $this->container['api']->getProcedureHandler();
+        $responseBuilder = new class extends ResponseBuilder {
+            public function sendHeaders(): void
+            {
+            }
+        };
+        $responses = [];
+        foreach ($calls as $index => [$method, $params]) {
+            $request = json_encode(['jsonrpc' => '2.0', 'id' => $index + 1, 'method' => $method, 'params' => $params]);
+            $server = new Server($request, [], $responseBuilder, procedureHandler: $handler);
+            $responses[] = json_decode($server->execute(), true, flags: JSON_THROW_ON_ERROR);
+        }
+
+        $this->assertSame($project, (int) $responses[0]['result'][0]['project_id']);
+        $this->assertSame($responses[0]['result'], $responses[1]['result']);
+        $this->assertSame(1, $responses[2]['result']['totals']['views']);
+        $this->assertSame($responses[2]['result'], $responses[3]['result']);
+        $this->assertSame('Firefox', $responses[4]['result']['rows'][0]['label']);
+        $this->assertSame($responses[4]['result'], $responses[5]['result']);
+        $this->assertSame(-32601, $responses[6]['error']['code']);
+        $this->assertSame(-32601, $responses[7]['error']['code']);
     }
 
     public function testGroupMemberAndAdministratorHaveCoreProjectAccess(): void
@@ -120,8 +161,6 @@ final class ProcedureTest extends FootfallTestCase
                 }
             }
         }
-        $handler = $this->container['api']->getProcedureHandler();
-        $this->assertDenied(fn () => $handler->executeProcedure('__construct', [[]]));
     }
 
     private function assertDenied(callable $call): void

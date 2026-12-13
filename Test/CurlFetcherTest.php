@@ -64,6 +64,32 @@ final class CurlFetcherTest extends FootfallTestCase
         $this->assertSame(str_repeat('a', 64), file_get_contents($file));
     }
 
+    public function testDownloadRefusesSymlinkedDestinations(): void
+    {
+        $dir = $this->geoFixtureDir();
+        $target = $dir.'/target';
+        $file = $dir.'/part';
+        file_put_contents($target, 'abc');
+        $this->assertTrue(symlink($target, $file));
+
+        foreach ([0, 3] as $offset) {
+            $fetcher = new CurlFetcher(static function (array $options) use ($offset): array {
+                $status = $offset === 0 ? 200 : 206;
+                $headers = $offset === 0 ? ['content-length' => '3'] : ['content-range' => 'bytes 3-5/6'];
+                $header = $options[CURLOPT_HEADERFUNCTION];
+                $header(null, "HTTP/1.1 $status Response\r\n");
+                foreach ($headers as $name => $value) {
+                    $header(null, "$name: $value\r\n");
+                }
+                $written = $options[CURLOPT_WRITEFUNCTION](null, 'def');
+                return ['status' => $written === 3 ? $status : 0, 'headers' => $headers, 'body_written' => $written, 'timeout' => false];
+            });
+            $this->assertSame(0, $fetcher->download(self::URL, $file, $offset, '"a"', 8, 6)['status']);
+            $this->assertSame('abc', file_get_contents($target));
+            $this->assertTrue(is_link($file));
+        }
+    }
+
     public function testResumeRestartAndSizeLimit(): void
     {
         $file = $this->geoFixtureDir().'/part';

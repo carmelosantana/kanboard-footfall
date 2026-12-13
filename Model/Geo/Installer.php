@@ -95,7 +95,7 @@ final class Installer extends Base
             }
 
             if ($state['step'] !== 'preflight' && !$this->footfallGeoPaths->ensure()) {
-                $this->fail($state, t('Make the country database folder private and writable.'), cleanup: false);
+                $this->fail($state, t('The country database folder must belong to the web server user and be private (0700).'), cleanup: false);
                 return;
             }
 
@@ -231,7 +231,7 @@ final class Installer extends Base
         $paths = $this->footfallGeoPaths;
         $fetcher = $this->footfallFetcher;
         if (!$paths->ensure()) {
-            $this->fail($state, t('Make the country database folder private and writable.'), cleanup: false);
+            $this->fail($state, t('The country database folder must belong to the web server user and be private (0700).'), cleanup: false);
             return;
         }
         if (is_callable([$fetcher, 'available']) && !$fetcher->available()) {
@@ -369,7 +369,7 @@ final class Installer extends Base
         $candidate = $paths->candidate();
         $ok = Sources::gzip($state['source'])
             ? $this->expandGzip($part, $candidate)
-            : $this->hasFile($part) && $this->partSize() <= Limits::GEO_OUTPUT_MAX && @copy($part, $candidate);
+            : $this->hasFile($part) && $this->partSize() <= Limits::GEO_OUTPUT_MAX && $this->copyToNewFile($part, $candidate);
         if (!$ok) {
             $this->fail($state, t('Could not unpack the country database. Check available disk space and retry.'));
             return;
@@ -377,6 +377,27 @@ final class Installer extends Base
 
         $state['step'] = 'verify';
         $this->save($state);
+    }
+
+    private function copyToNewFile(string $source, string $destination): bool
+    {
+        $input = @fopen($source, 'rb');
+        if ($input === false) {
+            return false;
+        }
+        $output = Paths::openNewFile($destination);
+        try {
+            if ($output === false) {
+                return false;
+            }
+            $size = @fstat($input)['size'] ?? -1;
+            return $size >= 0 && @stream_copy_to_stream($input, $output) === $size && @fflush($output);
+        } finally {
+            fclose($input);
+            if (is_resource($output)) {
+                fclose($output);
+            }
+        }
     }
 
     private function expandGzip(string $part, string $candidate): bool
@@ -394,7 +415,7 @@ final class Installer extends Base
         if ($input === false) {
             return false;
         }
-        $output = @fopen($candidate, 'wb');
+        $output = Paths::openNewFile($candidate);
         try {
             if ($output === false) {
                 return false;
@@ -520,8 +541,8 @@ final class Installer extends Base
                 $this->fail($state, t('Could not back up the country database. Check disk space and permissions.'));
                 return;
             }
-            if (($hadPrevious && !@copy($previous, $savedPrevious))
-                || !@copy($live, $backup) || !@rename($backup, $previous)) {
+            if (($hadPrevious && !$this->copyToNewFile($previous, $savedPrevious))
+                || !$this->copyToNewFile($live, $backup) || !@rename($backup, $previous)) {
                 $this->discard($backup, $savedPrevious);
                 $this->fail($state, t('Could not back up the country database. Check disk space and permissions.'));
                 return;

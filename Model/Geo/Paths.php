@@ -61,16 +61,62 @@ final class Paths extends Base
     {
         $lock ??= $this->lock();
         $dir = $this->dir();
-        return !is_link($dir)
+        clearstatcache(true);
+        return !is_link(dirname($dir))
+            && !is_link($dir)
             && (is_dir($dir) || @mkdir($dir, 0700, true) || is_dir($dir))
             && !is_link($lock)
             && (!file_exists($lock) || is_file($lock));
     }
 
+    /** @return resource|false */
+    public static function openNewFile(string $path)
+    {
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        if ($stat !== false && (!self::isRegularFile($path, $stat) || !@unlink($path))) {
+            return false;
+        }
+        return @fopen($path, 'xb');
+    }
+
+    /** @return resource|false */
+    public static function openPartForResume(string $path, int $offset)
+    {
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        if ($stat === false || !self::isRegularFile($path, $stat)) {
+            return false;
+        }
+        $stream = @fopen($path, 'r+b');
+        if ($stream === false) {
+            return false;
+        }
+        $opened = @fstat($stream);
+        if ($opened === false || $opened['dev'] !== $stat['dev'] || $opened['ino'] !== $stat['ino']
+            || $opened['size'] !== $offset || @fseek($stream, $offset) !== 0) {
+            fclose($stream);
+            return false;
+        }
+        return $stream;
+    }
+
+    private static function isRegularFile(string $path, array $stat): bool
+    {
+        return !is_link($path) && ($stat['mode'] & 0170000) === 0100000;
+    }
+
     public function ensure(): bool
     {
         $dir = $this->dir();
-        if (!$this->prepareLock() || !is_writable($dir)) {
+        if (!$this->prepareLock() || !@chmod($dir, 0700)) {
+            return false;
+        }
+        clearstatcache(true);
+        $mode = @fileperms($dir);
+        if (!is_dir($dir) || is_link($dir) || is_link(dirname($dir)) || !is_writable($dir)
+            || (extension_loaded('posix') && @fileowner($dir) !== posix_geteuid())
+            || $mode === false || ($mode & 0077) !== 0) {
             return false;
         }
 
