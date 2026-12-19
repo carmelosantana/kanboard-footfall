@@ -20,7 +20,8 @@ final class FootfallSiteController extends BaseController
         $values = $this->siteValues();
         $id = $this->footfallSites->create((int) $project['id'], $values['name'], $values['domain'], time());
         if ($id === 0) {
-            $this->form($project, $values, null, t('Could not add the site. Check the name, domain, and project site limit.'));
+            $error = $this->footfallSites->refusal((int) $project['id'], $values['name'], $values['domain']);
+            $this->form($project, $values, null, $error ?: t('Could not add the site. Try again.'));
             return;
         }
         $this->flash->success(t('Site added.'));
@@ -42,7 +43,8 @@ final class FootfallSiteController extends BaseController
         $id = (int) $site['id'];
         $values = $this->siteValues();
         if (!$this->footfallSites->update((int) $project['id'], $id, $values['name'], $values['domain'])) {
-            $this->form($project, $values, $id, t('Could not update the site. Check the name and domain.'));
+            $error = $this->footfallSites->refusal((int) $project['id'], $values['name'], $values['domain'], $id);
+            $this->form($project, $values, $id, $error ?: t('Could not update the site. Try again.'));
             return;
         }
         $this->flash->success(t('Site updated.'));

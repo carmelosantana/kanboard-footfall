@@ -240,7 +240,7 @@ final class StatsTest extends FootfallTestCase
         $this->assertTrue($this->stats->hasData($this->otherSite));
         $this->assertSame(1, $this->stats->totals($this->otherSite, '90d', $now)['views']);
         $this->assertSame([20261213], array_map('intval', array_column($db->table('footfall_salts')->findAll(), 'day')));
-        $this->assertSame([0, $this->site], array_map('intval', array_column($db->table('footfall_drops')->orderBy('site_id')->findAll(), 'site_id')));
+        $this->assertSame([$this->site], array_map('intval', array_column($db->table('footfall_drops')->orderBy('site_id')->findAll(), 'site_id')));
     }
 
     public function testHourlyWindowUsesRawHitsInUtcHours(): void

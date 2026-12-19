@@ -10,6 +10,7 @@
     "requires": [],
     "recommends": [
         {"plugin": "Harbor", "min_version": "2.6.0", "reason": "charts kit and settings layout"},
-        {"plugin": "Foreman", "min_version": "1.0.0", "reason": "runs rollups, pruning and the daily country database check on schedule"}
+        {"plugin": "Foreman", "min_version": "1.0.0", "reason": "runs rollups, pruning and the daily country database check on schedule"},
+        {"plugin": "McpServer", "min_version": "0.7.0", "reason": "lets agents set up sites and read analytics"}
     ]
 }

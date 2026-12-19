@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Footfall\Model;
 
 use JsonRPC\Exception\AccessDeniedException;
 use Kanboard\Core\Base;
+use Kanboard\Plugin\Footfall\Model\Geo\Sources;
 
 final class Access extends Base
 {
@@ -40,6 +41,37 @@ final class Access extends Base
             && $this->projectPermissionModel->isUserAllowed($id, $userId) ? $id : 0;
     }
 
+    public function viewSite(mixed $siteId): array
+    {
+        return $this->siteFor($siteId) ?? throw new AccessDeniedException();
+    }
+
+    /** Applies the project access map's rule for a FootfallSiteController action. */
+    public function manageProject(mixed $projectId, string $action): int
+    {
+        // Core grants administrators access to projects that do not exist, so check the project first.
+        $id = $this->projectFor($projectId);
+        if ($id === 0 || !$this->helper->user->hasProjectAccess('FootfallSiteController', $action, $id)) {
+            throw new AccessDeniedException();
+        }
+
+        return $id;
+    }
+
+    public function manageSite(mixed $siteId, string $action): array
+    {
+        $site = $this->viewSite($siteId);
+        $this->manageProject($site['project_id'], $action);
+        return $site;
+    }
+
+    public function requireAdmin(): void
+    {
+        if ($this->userId() === 0 || !$this->userSession->isAdmin()) {
+            throw new AccessDeniedException();
+        }
+    }
+
     public function sites(mixed $projectId): array
     {
         $id = $this->projectFor($projectId);
@@ -69,18 +101,19 @@ final class Access extends Base
             throw new AccessDeniedException();
         }
 
+        $attribution = $dimension === 'country' ? Sources::attribution($this->footfallState->get('geo_active', 'off')) : [];
         return [
             'site' => self::siteSummary($site),
             'range' => $range,
             'dimension' => $dimension,
             'rows' => $this->footfallStats->top((int) $site['id'], $range, $dimension, $now),
-        ];
+        ] + ($attribution === [] ? [] : ['attribution' => $attribution]);
     }
 
     private function requireStatsSite(mixed $siteId, mixed $range): array
     {
-        $site = $this->siteFor($siteId);
-        if ($site === null || !is_string($range) || !in_array($range, Stats::RANGES, true)) {
+        $site = $this->viewSite($siteId);
+        if (!is_string($range) || !in_array($range, Stats::RANGES, true)) {
             throw new AccessDeniedException();
         }
 
@@ -98,7 +131,7 @@ final class Access extends Base
         return is_int($id) && $id > 0 && $id <= $maxId ? $id : 0;
     }
 
-    private static function siteSummary(array $site): array
+    public static function siteSummary(array $site): array
     {
         return array_intersect_key($site, self::SITE_FIELDS);
     }

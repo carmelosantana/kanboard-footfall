@@ -70,6 +70,8 @@
                 method: 'POST',
                 mode: 'no-cors',
                 credentials: 'omit',
+                // Never the page's path or query. no-referrer would also blank the Origin the collector checks.
+                referrerPolicy: 'strict-origin',
                 keepalive: true,
                 body: JSON.stringify(payload(site, location, document.referrer, name)),
             }).catch(() => {});

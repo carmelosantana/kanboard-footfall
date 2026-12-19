@@ -59,7 +59,7 @@ final class Stats extends Base
         $this->db->table('footfall_salts')->lt('day', $today)->remove();
         $this->db->table('footfall_drops')->lt('day', self::day($now - Limits::DROP_DAYS * self::DAY))->remove();
         $sites = $this->db->table('footfall_sites')->columns('id');
-        $this->db->table('footfall_drops')->neq('site_id', 0)->notInSubquery('site_id', $sites)->remove();
+        $this->db->table('footfall_drops')->notInSubquery('site_id', $sites)->remove();
 
         $rolled = $pruned = 0;
         // Days before the day containing the grace cutoff ended by that cutoff.
@@ -204,6 +204,31 @@ final class Stats extends Base
         return $this->db->table('footfall_events')->eq('site_id', $siteId)->exists()
             || $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('dim', 'total')->gt('visitors', 0)->exists()
             || $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('dim', 'event')->exists();
+    }
+
+    /** Whether hits reach this site: its state, last raw hit, hits in 24 hours and drops by reason over 7 UTC days. */
+    public function arrival(array $site, int $now): array
+    {
+        $siteId = (int) $site['id'];
+        // Two queries, so both use the (site_id, ts) index instead of reading every raw hit.
+        $last = $this->query('SELECT MAX(ts) FROM footfall_events WHERE site_id = ?', [$siteId])->fetchColumn();
+        $last = $last === null ? null : (int) $last;
+        $recent = (int) $this->query('SELECT COUNT(*) FROM footfall_events WHERE site_id = ? AND ts > ?',
+            [$siteId, $now - self::DAY])->fetchColumn();
+        $drops = $this->query('SELECT reason, SUM(hits) AS total FROM footfall_drops
+            WHERE site_id = ? AND day >= ? GROUP BY reason ORDER BY total DESC, reason', [$siteId, self::day($now - 6 * self::DAY)]);
+
+        return [
+            'state' => match (true) {
+                (int) $site['enabled'] !== 1 => 'paused',
+                $recent > 0 => 'receiving',
+                $last !== null, $this->hasData($siteId) => 'quiet',
+                default => 'waiting',
+            },
+            'last_hit_at' => $last,
+            'hits_24h' => $recent,
+            'dropped_7d' => array_map('intval', $drops->fetchAll(PDO::FETCH_KEY_PAIR)),
+        ];
     }
 
     private function validateRange(string $range): void

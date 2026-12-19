@@ -26,13 +26,11 @@ final class CollectorTest extends FootfallTestCase
         $this->assertSame('/pricing', $rows[0]['path']);
     }
 
-    public function testHidesInvalidPostOutcomeButTalliesTheDrop(): void
+    public function testHidesInvalidPostOutcomeAndWritesNothing(): void
     {
         $this->assertResponse(204, 'POST', 'invalid JSON');
         $this->assertSame([], $this->container['db']->table('footfall_events')->findAll());
-        $drops = $this->container['db']->table('footfall_drops')->findAll();
-        $this->assertCount(1, $drops);
-        $this->assertSame('body', $drops[0]['reason']);
+        $this->assertSame([], $this->container['db']->table('footfall_drops')->findAll());
     }
 
     public function testControllerPassesAnEmptyOriginOnlyWhenPresent(): void

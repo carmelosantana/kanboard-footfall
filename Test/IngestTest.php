@@ -99,7 +99,8 @@ final class IngestTest extends FootfallTestCase
         ] as $body) {
             $this->assertSame('body', $this->ingest->record($body, ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW));
         }
-        $this->assertSame(12, $this->drops('body', 0));
+        // No site to name: an anonymous sender must not be able to cause a database write.
+        $this->assertSame(0, $this->container['db']->table('footfall_drops')->count());
 
         $this->assertSame('body', $this->record(['p' => 'javascript:alert(1)']));
         $this->assertSame('body', $this->record(['n' => 'sign up!']));
@@ -121,7 +122,7 @@ final class IngestTest extends FootfallTestCase
     {
         $unknownId = str_repeat($this->publicId[0] === 'x' ? 'y' : 'x', 16);
         $this->assertSame('site', $this->record(['s' => $unknownId, 'h' => 'wrong.example']));
-        $this->assertSame(1, $this->drops('site', 0));
+        $this->assertSame(0, $this->container['db']->table('footfall_drops')->count());
         $this->assertTrue($this->sites->setEnabled($this->projectId, $this->siteId, false));
         $this->assertSame('site', $this->record(['h' => 'wrong.example']));
         $this->assertSame(1, $this->drops('site', $this->siteId));
@@ -167,13 +168,12 @@ final class IngestTest extends FootfallTestCase
         $visitor = $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW);
         $this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $visitor);
         $this->assertSame($visitor, $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 1));
-        $this->assertNotSame($visitor, $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 86400));
         $other = $this->sites->create($this->projectId, 'Other', 'other.example', self::NOW);
         $this->assertNotSame($visitor, $this->ingest->visitor($other, self::IP, self::UA, self::NOW));
 
         $db = $this->container['db'];
-        $salts = $db->table('footfall_salts')->orderBy('day')->findAll();
-        $this->assertCount(2, $salts);
+        $salts = $db->table('footfall_salts')->findAll();
+        $this->assertCount(1, $salts);
         $this->assertMatchesRegularExpression('/\A[0-9a-f]{64}\z/', $salts[0]['salt']);
         $this->assertSame(substr(hash('sha256', $salts[0]['salt'].$this->siteId.self::IP.self::UA), 0, 32), $visitor);
 
@@ -187,6 +187,19 @@ final class IngestTest extends FootfallTestCase
                 }
             }
         }
+    }
+
+    public function testTheFirstHitOfANewDayDeletesOlderSalts(): void
+    {
+        $visitor = $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW);
+        $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW - 86400);
+        $salts = $this->container['db']->table('footfall_salts');
+        $this->assertSame(2, $salts->count());
+
+        $next = $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 86400);
+        $this->assertNotSame($visitor, $next);
+        $this->assertSame(['20261213'], array_map('strval', $this->container['db']->table('footfall_salts')->findAllByColumn('day')));
+        $this->assertSame($next, $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 86401));
     }
 
     public function testHeaderCountrySource(): void
