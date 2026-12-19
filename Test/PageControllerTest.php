@@ -129,6 +129,43 @@ final class PageControllerTest extends FootfallTestCase
         $this->assertSame([], $this->sites->forProject($project));
     }
 
+    public function testARefusedSiteFormNamesItsCause(): void
+    {
+        $manager = new FootfallSiteController($this->container);
+        $project = $this->project();
+        $this->member($project, $this->login('manager'), Role::PROJECT_MANAGER);
+        $site = $this->sites->create($project, 'Existing', 'existing.example', 1);
+        $html = $this->captureHtml();
+        $post = function (string $action, string $name, string $domain) use ($manager, $project, $site): void {
+            $this->pageRequest(['project_id' => $project, 'site_id' => $site], 'POST', [
+                'name' => $name, 'domain' => $domain, 'csrf_token' => $this->container['token']->getCSRFToken(),
+            ]);
+            $manager->$action();
+        };
+        foreach (['save', 'update'] as $action) {
+            $post($action, ' ', 'example.com');
+            $this->assertStringContainsString('Enter a name of 1 to 80 characters.', $html->last);
+            $post($action, 'Name', 'bad domain');
+            $this->assertStringContainsString('Enter one domain such as example.com.', $html->last);
+        }
+        for ($i = 1; $i < 20; ++$i) {
+            $this->sites->create($project, 'Site '.$i, 'example.com', 1);
+        }
+        $post('save', 'Name', 'example.com');
+        $this->assertStringContainsString('This project already has 20 sites.', $html->last);
+    }
+
+    private function captureHtml(): \stdClass
+    {
+        $html = (object) ['last' => ''];
+        $response = $this->createMock(Response::class);
+        $response->method('html')->willReturnCallback(static function (string $body) use ($html): void {
+            $html->last = $body;
+        });
+        $this->container['response'] = $response;
+        return $html;
+    }
+
     private function assertForbidden(callable $action): void
     {
         try {
