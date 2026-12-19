@@ -45,9 +45,10 @@ final class FootfallController extends BaseController
         ];
         if ($site !== null) {
             $siteId = (int) $site['id'];
+            $now = time();
+            $params['arrival'] = $this->footfallStats->arrival($site, $now);
             $params['hasData'] = $this->footfallStats->hasData($siteId);
             if ($params['hasData']) {
-                $now = time();
                 $params['totals'] = $this->footfallStats->totals($siteId, $range, $now);
                 $params['series'] = $this->footfallStats->series($siteId, $range, $now);
                 foreach (Stats::DIMS as $dim) {

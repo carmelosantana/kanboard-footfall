@@ -206,6 +206,30 @@ final class Stats extends Base
             || $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('dim', 'event')->exists();
     }
 
+    /** Whether hits reach this site: its state, last raw hit, hits in 24 hours and drops by reason over 7 UTC days. */
+    public function arrival(array $site, int $now): array
+    {
+        $siteId = (int) $site['id'];
+        $hits = $this->query('SELECT MAX(ts) AS last_hit, SUM(CASE WHEN ts > ? THEN 1 ELSE 0 END) AS recent
+            FROM footfall_events WHERE site_id = ?', [$now - self::DAY, $siteId])->fetch(PDO::FETCH_ASSOC);
+        $drops = $this->query('SELECT reason, SUM(hits) AS total FROM footfall_drops
+            WHERE site_id = ? AND day >= ? GROUP BY reason ORDER BY total DESC, reason', [$siteId, self::day($now - 6 * self::DAY)]);
+        $last = $hits['last_hit'] === null ? null : (int) $hits['last_hit'];
+        $recent = (int) $hits['recent'];
+
+        return [
+            'state' => match (true) {
+                (int) $site['enabled'] !== 1 => 'paused',
+                $recent > 0 => 'receiving',
+                $last !== null, $this->hasData($siteId) => 'quiet',
+                default => 'waiting',
+            },
+            'last_hit_at' => $last,
+            'hits_24h' => $recent,
+            'dropped_7d' => array_map('intval', $drops->fetchAll(PDO::FETCH_KEY_PAIR)),
+        ];
+    }
+
     private function validateRange(string $range): void
     {
         if (!in_array($range, self::RANGES, true)) {

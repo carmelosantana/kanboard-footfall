@@ -155,6 +155,57 @@ final class PageControllerTest extends FootfallTestCase
         $this->assertStringContainsString('This project already has 20 sites.', $html->last);
     }
 
+    public function testPageShowsArrivalStateAndDropCountsToAViewer(): void
+    {
+        $this->assertTrue($this->container['configModel']->save(['application_url' => 'https://kb.example/']));
+        $this->container['memoryCache']->flush();
+        $project = $this->project();
+        $now = time();
+        $site = $this->sites->create($project, 'Example', 'example.com', $now);
+        $this->member($project, $this->login('viewer'), Role::PROJECT_VIEWER);
+        $this->pageRequest(['project_id' => $project, 'site_id' => $site]);
+        $html = $this->captureHtml();
+        $show = function () use ($html): string {
+            (new FootfallController($this->container))->show();
+            return preg_replace('/\s+/', ' ', $html->last);
+        };
+
+        $page = $show();
+        $this->assertStringContainsString('data-state="waiting"> <span>No data yet</span>', $page);
+        $this->assertStringContainsString('Waiting for the first view from example.com', $page);
+        $this->assertStringContainsString('https://kb.example in script-src and connect-src', $page);
+        $this->assertStringNotContainsString('Not counted in the last 7 days', $page);
+
+        // The shared row for unknown ids belongs to every project, so it stays off the page.
+        foreach ([[$site, 'domain', 1203], [$site, 'bot', 4], [0, 'site', 7777]] as [$id, $reason, $hits]) {
+            $this->container['db']->table('footfall_drops')->insert(['site_id' => $id, 'day' => (int) gmdate('Ymd', $now), 'reason' => $reason, 'hits' => $hits]);
+        }
+        $page = $show();
+        $this->assertStringContainsString('Hits arrived from a page that is not on example.com', $page);
+        $this->assertStringContainsString('<dt>Another domain</dt> <dd>1,203</dd>', $page);
+        $this->assertStringContainsString('<dt>Known bots</dt> <dd>4</dd>', $page);
+        $this->assertStringNotContainsString('7,777', $page);
+
+        $this->pageView($site, $now - 3 * 86400);
+        $page = $show();
+        $this->assertStringContainsString('data-state="degraded"> <span>No recent hits</span>', $page);
+        $this->assertStringContainsString('No hits in the last 24 hours', $page);
+        $this->assertStringContainsString('data-slot="stat-tile"', $page);
+
+        $this->pageView($site, $now - 60);
+        $page = $show();
+        $this->assertStringContainsString('data-state="running"> <span>Receiving</span>', $page);
+        $this->assertStringNotContainsString('data-slot="callout"', $page);
+        $this->assertStringContainsString('<dt>Hits in the last 24 hours</dt> <dd>1</dd>', $page);
+        $this->assertSame(1, substr_count($page, '<dt>Another domain</dt>'));
+
+        $this->sites->setEnabled($project, $site, false);
+        $page = $show();
+        $this->assertStringContainsString('data-state="paused"> <span>Paused</span>', $page);
+        $this->assertStringNotContainsString('Receiving', $page);
+        $this->assertStringContainsString('Counting is paused', $page);
+    }
+
     private function captureHtml(): \stdClass
     {
         $html = (object) ['last' => ''];

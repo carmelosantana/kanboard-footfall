@@ -7,16 +7,21 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
     <?php if ($site === null): ?>
         <?= $this->render('Footfall:analytics/empty', compact('project', 'canManage')) ?>
     <?php else: ?>
-        <?php $siteRoute = $projectRoute + ['site_id' => $site['id']]; ?>
+        <?php
+        $siteRoute = $projectRoute + ['site_id' => $site['id']];
+        [$statusState, $statusLabel, $arrivalTitle] = match ($arrival['state']) {
+            'receiving' => ['running', t('Receiving'), ''],
+            'quiet' => ['degraded', t('No recent hits'), t('No hits in the last 24 hours')],
+            'paused' => ['paused', t('Paused'), t('Counting is paused')],
+            'waiting' => ['waiting', t('No data yet'), t('Waiting for the first view from %s', $site['domain'])],
+        };
+        ?>
         <div class="footfall-header">
             <div>
                 <h2><?= $this->footfall->text($site['name']) ?></h2>
-                <span data-slot="status" data-state="<?= $hasData ? 'running' : 'waiting' ?>">
-                    <span><?= $hasData ? t('Receiving') : t('No data yet') ?></span>
+                <span data-slot="status" data-state="<?= $statusState ?>">
+                    <span><?= $statusLabel ?></span>
                 </span>
-                <?php if (!(int) $site['enabled']): ?>
-                    <span><?= t('Paused') ?></span>
-                <?php endif ?>
             </div>
             <form method="get" action="<?= $this->text->e($this->url->dir()) ?>">
                 <input type="hidden" name="controller" value="FootfallController">
@@ -49,6 +54,14 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
                     <button class="btn" type="submit"><?= (int) $site['enabled'] === 1 ? t('Pause') : t('Resume') ?></button>
                 </form>
                 <?= $this->modal->small('trash', t('Remove site'), 'FootfallSiteController', 'confirm', $siteRoute) ?>
+            </div>
+        <?php endif ?>
+
+        <?php if ($arrivalTitle !== ''): ?>
+            <div data-slot="callout" data-tone="<?= $arrival['state'] === 'quiet' ? 'warning' : 'info' ?>">
+                <strong><?= $this->footfall->text($arrivalTitle) ?></strong>
+                <p><?= $this->footfall->text($this->footfall->arrivalHint($site, $arrival)) ?></p>
+                <?= $this->render('Footfall:analytics/arrival', compact('arrival')) ?>
             </div>
         <?php endif ?>
 
@@ -118,16 +131,14 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
                 <?php endforeach ?>
             </div>
             <p><?= t('Days are UTC.') ?></p>
-        <?php else: ?>
-            <div data-slot="callout" data-tone="info">
-                <strong><?= t('Waiting for the first view from') ?> <?= $this->footfall->text($site['domain']) ?></strong>
-                <p><?= t('Add the tag to your site, then open a page on that site.') ?></p>
-            </div>
         <?php endif ?>
 
         <details class="footfall-card"<?= $hasData ? '' : ' open' ?>>
             <summary><?= t('Setup') ?></summary>
             <?= $this->render('Footfall:analytics/setup', compact('site')) ?>
+            <?php if ($arrivalTitle === ''): ?>
+                <?= $this->render('Footfall:analytics/arrival', compact('arrival')) ?>
+            <?php endif ?>
         </details>
     <?php endif ?>
 </section>

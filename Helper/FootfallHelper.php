@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Footfall\Helper;
 
 use Kanboard\Core\Base;
 use Kanboard\Plugin\Footfall\Model\Geo\Installer;
+use Kanboard\Plugin\Footfall\Model\Limits;
 
 final class FootfallHelper extends Base
 {
@@ -42,6 +43,44 @@ final class FootfallHelper extends Base
         $src = $this->text($url.'/plugins/Footfall/Assets/js/footfall.js');
         $id = $this->text($site['public_id']);
         return '<script defer src="'.$src.'" data-site="'.$id.'" referrerpolicy="strict-origin"></script>';
+    }
+
+    /** What to do about a site that counts nothing. Empty while hits arrive. */
+    public function arrivalHint(array $site, array $arrival): string
+    {
+        $url = rtrim(trim($this->configModel->get('application_url')), '/');
+        if ($url === '') {
+            return t('An administrator must set the application URL in Settings > Application settings. The script tag is built from it.');
+        }
+        if ($arrival['state'] === 'paused') {
+            return t('The site is paused, so hits are not counted. Resume it to count them again.');
+        }
+        if ($arrival['state'] === 'receiving') {
+            return '';
+        }
+
+        $domain = $site['domain'];
+        return match (array_key_first($arrival['dropped_7d'])) {
+            'domain' => t('Hits arrived from a page that is not on %s or %s, so they were not counted. Correct the domain, or add a site for the other host.', $domain, 'www.'.$domain),
+            'site' => t('Hits arrived while the site was paused. Load a page to count a new one.'),
+            'bot' => t('Only known bots have arrived, and they are not counted. Load a page in a normal browser.'),
+            'dnt' => t('Hits arrived from browsers that send Do Not Track or Global Privacy Control, and those are not counted.'),
+            'rate' => t('Hits arrived faster than the limits of %d a minute for the site and %d for one visitor.', Limits::SITE_PER_MINUTE, Limits::VISITOR_PER_MINUTE),
+            'body' => t('Hits arrived in a form Footfall does not accept. Check that the page loads the current script.'),
+            default => t("Nothing has arrived lately. Load a page on the site, then check that it has this site's tag and that the script loads. A Content Security Policy on the site must allow %s in script-src and connect-src.", $url),
+        };
+    }
+
+    public function dropReasons(): array
+    {
+        return [
+            'domain' => t('Another domain'),
+            'site' => t('While paused'),
+            'bot' => t('Known bots'),
+            'dnt' => t('Do Not Track or Global Privacy Control'),
+            'rate' => t('Over the rate limit'),
+            'body' => t('Not a valid hit'),
+        ];
     }
 
     public function pct(int $value, int $max): int
