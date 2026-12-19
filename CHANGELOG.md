@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 — Unreleased
+## 1.0.0 — 2026-12-19
 
 - Per-project website analytics from one script tag: visitors, page views, bounce rate and visit time, with
   pages, sources, devices, browsers, countries and named events over 24 hours, 7, 30 or 90 days.
