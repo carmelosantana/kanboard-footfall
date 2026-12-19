@@ -8,7 +8,7 @@ const VERSION = 1;
 
 function version_1(PDO $pdo): void
 {
-    $pdo->exec('CREATE TABLE footfall_sites (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_sites (
         id INTEGER NOT NULL AUTO_INCREMENT PRIMARY KEY,
         project_id INTEGER NOT NULL,
         public_id CHAR(16) NOT NULL UNIQUE,
@@ -19,7 +19,7 @@ function version_1(PDO $pdo): void
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     ) ENGINE=InnoDB CHARSET=utf8mb4');
 
-    $pdo->exec("CREATE TABLE footfall_events (
+    $pdo->exec("CREATE TABLE IF NOT EXISTS footfall_events (
         id INTEGER NOT NULL AUTO_INCREMENT PRIMARY KEY,
         site_id INTEGER NOT NULL,
         ts BIGINT NOT NULL,
@@ -38,7 +38,7 @@ function version_1(PDO $pdo): void
         INDEX footfall_events_visitor_ts (site_id, visitor, ts)
     ) ENGINE=InnoDB CHARSET=utf8mb4");
 
-    $pdo->exec('CREATE TABLE footfall_daily (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_daily (
         site_id INTEGER NOT NULL,
         day INTEGER NOT NULL,
         dim VARCHAR(8) NOT NULL,
@@ -51,12 +51,12 @@ function version_1(PDO $pdo): void
         FOREIGN KEY (site_id) REFERENCES footfall_sites(id) ON DELETE CASCADE
     ) ENGINE=InnoDB CHARSET=utf8mb4');
 
-    $pdo->exec('CREATE TABLE footfall_salts (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_salts (
         day INTEGER NOT NULL PRIMARY KEY,
         salt CHAR(64) NOT NULL
     ) ENGINE=InnoDB CHARSET=utf8mb4');
 
-    $pdo->exec('CREATE TABLE footfall_drops (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_drops (
         site_id INTEGER NOT NULL,
         day INTEGER NOT NULL,
         reason VARCHAR(12) NOT NULL,
@@ -64,7 +64,7 @@ function version_1(PDO $pdo): void
         PRIMARY KEY (site_id, day, reason)
     ) ENGINE=InnoDB CHARSET=utf8mb4');
 
-    $pdo->exec('CREATE TABLE footfall_state (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_state (
         name VARCHAR(40) COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
         value TEXT COLLATE utf8mb4_bin NOT NULL
     ) ENGINE=InnoDB CHARSET=utf8mb4');

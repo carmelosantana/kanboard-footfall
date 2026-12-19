@@ -8,7 +8,7 @@ const VERSION = 1;
 
 function version_1(PDO $pdo): void
 {
-    $pdo->exec('CREATE TABLE footfall_sites (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_sites (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         public_id CHAR(16) NOT NULL UNIQUE,
@@ -17,9 +17,9 @@ function version_1(PDO $pdo): void
         enabled INTEGER NOT NULL,
         created_at INTEGER NOT NULL
     )');
-    $pdo->exec('CREATE INDEX footfall_sites_project ON footfall_sites (project_id)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS footfall_sites_project ON footfall_sites (project_id)');
 
-    $pdo->exec("CREATE TABLE footfall_events (
+    $pdo->exec("CREATE TABLE IF NOT EXISTS footfall_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         site_id INTEGER NOT NULL REFERENCES footfall_sites(id) ON DELETE CASCADE,
         ts INTEGER NOT NULL,
@@ -33,11 +33,11 @@ function version_1(PDO $pdo): void
         country VARCHAR(2) NOT NULL DEFAULT '',
         name VARCHAR(64) NOT NULL
     )");
-    $pdo->exec('CREATE INDEX footfall_events_day ON footfall_events (site_id, day)');
-    $pdo->exec('CREATE INDEX footfall_events_ts ON footfall_events (site_id, ts)');
-    $pdo->exec('CREATE INDEX footfall_events_visitor_ts ON footfall_events (site_id, visitor, ts)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS footfall_events_day ON footfall_events (site_id, day)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS footfall_events_ts ON footfall_events (site_id, ts)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS footfall_events_visitor_ts ON footfall_events (site_id, visitor, ts)');
 
-    $pdo->exec('CREATE TABLE footfall_daily (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_daily (
         site_id INTEGER NOT NULL REFERENCES footfall_sites(id) ON DELETE CASCADE,
         day INTEGER NOT NULL,
         dim VARCHAR(8) NOT NULL,
@@ -49,12 +49,12 @@ function version_1(PDO $pdo): void
         PRIMARY KEY (site_id, day, dim, label)
     )');
 
-    $pdo->exec('CREATE TABLE footfall_salts (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_salts (
         day INTEGER NOT NULL PRIMARY KEY,
         salt CHAR(64) NOT NULL
     )');
 
-    $pdo->exec('CREATE TABLE footfall_drops (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_drops (
         site_id INTEGER NOT NULL,
         day INTEGER NOT NULL,
         reason VARCHAR(12) NOT NULL,
@@ -62,7 +62,7 @@ function version_1(PDO $pdo): void
         PRIMARY KEY (site_id, day, reason)
     )');
 
-    $pdo->exec('CREATE TABLE footfall_state (
+    $pdo->exec('CREATE TABLE IF NOT EXISTS footfall_state (
         name VARCHAR(40) NOT NULL PRIMARY KEY,
         value TEXT NOT NULL
     )');

@@ -2,6 +2,7 @@
 
 ## 1.0.0 · Unreleased
 
+- A second request that repeats installation now skips existing tables and indexes.
 - Per-project website analytics from one script tag: visitors, page views, bounce rate and visit time, with
   pages, sources, devices, browsers, countries and named events over 24 hours, 7, 30 or 90 days.
 - No cookies; IP addresses and user agents are never stored; Do Not Track and Global Privacy Control are honoured.
