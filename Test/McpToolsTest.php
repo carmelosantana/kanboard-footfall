@@ -257,6 +257,7 @@ final class McpToolsTest extends FootfallTestCase
         $hint = fn (): string => $this->call('siteSetup', ['site_id' => $site])['hint'];
         $this->assertStringContainsString('script-src and connect-src', $hint());
         $this->assertStringContainsString('https://kb.example', $hint());
+        $this->assertStringContainsString("this site's tag", $hint());
         $this->drop($site, 'bot', 1);
         $this->assertStringContainsString('bots', $hint());
         $this->drop($site, 'domain', 5);
@@ -271,7 +272,7 @@ final class McpToolsTest extends FootfallTestCase
         $this->container['memoryCache']->flush();
         $result = $this->call('siteSetup', ['site_id' => $site]);
         $this->assertSame(['', 'application_url'], [$result['tag'], $result['tag_blocked']]);
-        $this->assertStringContainsString('Application settings', $result['hint']);
+        $this->assertStringContainsString('Settings > Application settings', $result['hint']);
     }
 
     // Catches: ignoring range or dimension, or a default that differs from the page.

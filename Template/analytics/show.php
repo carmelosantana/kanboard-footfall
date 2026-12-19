@@ -59,7 +59,7 @@ $projectRoute = ['plugin' => 'Footfall', 'project_id' => $project['id']];
 
         <?php if ($arrivalTitle !== ''): ?>
             <div data-slot="callout" data-tone="<?= $arrival['state'] === 'quiet' ? 'warning' : 'info' ?>">
-                <strong><?= $this->footfall->text($arrivalTitle) ?></strong>
+                <strong><?= $arrivalTitle ?></strong>
                 <p><?= $this->footfall->text($this->footfall->arrivalHint($site, $arrival)) ?></p>
                 <?= $this->render('Footfall:analytics/arrival', compact('arrival')) ?>
             </div>

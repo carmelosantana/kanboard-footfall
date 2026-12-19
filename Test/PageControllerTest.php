@@ -174,6 +174,7 @@ final class PageControllerTest extends FootfallTestCase
         $this->assertStringContainsString('data-state="waiting"> <span>No data yet</span>', $page);
         $this->assertStringContainsString('Waiting for the first view from example.com', $page);
         $this->assertStringContainsString('https://kb.example in script-src and connect-src', $page);
+        $this->assertStringContainsString('this site&#039;s tag', $page);
         $this->assertStringNotContainsString('Not counted in the last 7 days', $page);
 
         // The shared row for unknown ids belongs to every project, so it stays off the page.
