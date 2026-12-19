@@ -15,6 +15,7 @@ use Kanboard\Plugin\Footfall\Model\Geo\Lookup;
 use Kanboard\Plugin\Footfall\Model\Geo\Paths;
 use Kanboard\Plugin\Footfall\Model\Ingest;
 use Kanboard\Plugin\Footfall\Model\Maintenance;
+use Kanboard\Plugin\Footfall\Model\McpFootfall;
 use Kanboard\Plugin\Footfall\Model\Sites;
 use Kanboard\Plugin\Footfall\Model\Stats;
 use Kanboard\Plugin\Footfall\Model\State;
@@ -70,6 +71,27 @@ final class Plugin extends Base
                 ['FootfallGeoController', 'Footfall'] => ['settings'],
                 default => [],
             });
+    }
+
+    /** Local handlers named by mcp-tools.json. McpServer asks for them; nothing else does. */
+    public function getMcpHandlers(): array
+    {
+        $tools = new McpFootfall($this->container);
+        return [
+            'listSites' => $tools->listSites(...),
+            'siteSetup' => $tools->siteSetup(...),
+            'siteSummary' => $tools->siteSummary(...),
+            'siteTop' => $tools->siteTop(...),
+            'createSite' => $tools->createSite(...),
+            'updateSite' => $tools->updateSite(...),
+            'pauseSite' => $tools->pauseSite(...),
+            'resumeSite' => $tools->resumeSite(...),
+            'removeSite' => $tools->removeSite(...),
+            'countryStatus' => $tools->countryStatus(...),
+            'chooseCountrySource' => $tools->chooseCountrySource(...),
+            'retryCountryInstall' => $tools->retryCountryInstall(...),
+            'continueCountryInstall' => $tools->continueCountryInstall(...),
+        ];
     }
 
     public function onStartup()

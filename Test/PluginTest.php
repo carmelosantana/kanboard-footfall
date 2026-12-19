@@ -17,6 +17,7 @@ final class PluginTest extends Base
     {
         $json = json_decode((string) file_get_contents(__DIR__.'/../plugin.json'), true);
         $this->assertSame($json['version'], (new Plugin($this->container))->getPluginVersion());
-        $this->assertSame(['Harbor', 'Foreman'], array_column($json['recommends'], 'plugin'));
+        $this->assertSame(['Harbor' => '2.6.0', 'Foreman' => '1.0.0', 'McpServer' => '0.7.0'],
+            array_column($json['recommends'], 'min_version', 'plugin'));
     }
 }
