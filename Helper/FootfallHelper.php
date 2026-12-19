@@ -67,8 +67,14 @@ final class FootfallHelper extends Base
             'dnt' => e('Hits arrived from browsers that send Do Not Track or Global Privacy Control, and those are not counted.'),
             'rate' => e('Hits arrived faster than the limits of %d a minute for the site and %d for one visitor.', Limits::SITE_PER_MINUTE, Limits::VISITOR_PER_MINUTE),
             'body' => e('Hits arrived in a form Footfall does not accept. Check that the page loads the current script.'),
-            default => e("Nothing has arrived lately. Load a page on the site, then check that it has this site's tag and that the script loads. A Content Security Policy on the site must allow %s in script-src and connect-src.", $url),
+            default => e("Nothing has arrived lately. Load a page on the site, then check that it has this site's tag and that the script loads. A Content Security Policy on the site must allow %s in script-src and connect-src.", $this->origin($url)),
         };
+    }
+
+    /** A CSP source with a path must end in a slash to cover what is below it, so hints name the origin. */
+    private function origin(string $url): string
+    {
+        return preg_match('~\A[a-z][a-z0-9+.-]*://[^/?#]+~i', $url, $match) === 1 ? $match[0] : $url;
     }
 
     public function dropReasons(): array

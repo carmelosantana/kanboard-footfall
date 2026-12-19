@@ -258,6 +258,10 @@ final class McpToolsTest extends FootfallTestCase
         $this->assertStringContainsString('script-src and connect-src', $hint());
         $this->assertStringContainsString('https://kb.example', $hint());
         $this->assertStringContainsString("this site's tag", $hint());
+        // A CSP path without a trailing slash matches only itself, so the hint names the origin.
+        $this->container['configModel']->save(['application_url' => 'https://kb.example:8443/kanboard/']);
+        $this->container['memoryCache']->flush();
+        $this->assertStringContainsString('must allow https://kb.example:8443 in script-src', $hint());
         $this->drop($site, 'bot', 1);
         $this->assertStringContainsString('bots', $hint());
         $this->drop($site, 'domain', 5);

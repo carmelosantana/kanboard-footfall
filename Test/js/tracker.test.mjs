@@ -79,6 +79,7 @@ test('sends one cookieless POST on load', () => {
     assert.equal(url, 'https://kb.example/' + collectQuery);
     assert.equal(options.method, 'POST');
     assert.equal(options.credentials, 'omit');
+    assert.equal(options.referrerPolicy, 'strict-origin');
     assert.equal(options.mode, 'no-cors');
     assert.equal(options.keepalive, true);
     assert.deepEqual(body, {
