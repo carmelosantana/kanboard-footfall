@@ -6,12 +6,15 @@ Website analytics for each Kanboard project, without cookies. Add a site to a pr
 and every project member sees visitors, page views, pages, sources, devices, browsers, countries and named
 events on the project's **Analytics** page. The numbers stay on your Kanboard server.
 
+![A project's Analytics page with totals, a chart and the top pages](https://raw.githubusercontent.com/carmelosantana/kanboard-footfall/main/docs/screenshots/analytics.webp)
+
 ## Install
 
 Extract the Footfall folder into `plugins/Footfall` on Kanboard 1.2.47 or later with PHP 8.4 or later. Open
 Kanboard once to create the tables (SQLite, MariaDB or PostgreSQL). Set **Application URL** in Settings →
 Application settings: the script tag is built from it. Harbor 2.6 or later is optional and adds the kit styling.
-Foreman 1.0 or later is optional and runs the housekeeping on schedule.
+Foreman 1.0 or later is optional and runs the housekeeping on schedule. McpServer 0.7 or later is optional and
+gives agents the [MCP tools](#mcp-tools) below.
 
 ## Track a site
 
@@ -24,6 +27,28 @@ Foreman 1.0 or later is optional and runs the housekeeping on schedule.
    ```
 
 3. Load any page of the site. The status changes from **No data yet** to **Receiving**.
+
+If the site sends a Content Security Policy, it must allow your Kanboard address in both `script-src` (to load
+the script) and `connect-src` (to send the hit). Without both, the browser blocks the tracker and nothing arrives.
+
+### When nothing arrives
+
+The status at the top of the page says what Footfall sees, and every project member can read it.
+
+| Status | Meaning |
+| --- | --- |
+| **No data yet** | No hit has been counted for this site |
+| **Receiving** | A hit was counted in the last 24 hours |
+| **No recent hits** | There is older data, but nothing in the last 24 hours |
+| **Paused** | A project manager paused the site, so hits are not counted |
+
+Unless hits are arriving, the page also says what to check. **Not counted in the last 7 days** lists hits that
+reached Kanboard and were turned away: another domain, while paused, known bots, Do Not Track or Global Privacy
+Control, over the rate limit, or not a valid hit. While hits arrive, the same list is under **Setup**. Hits with
+an unknown site id belong to no project, so they are not shown: if nothing is listed at all, compare the
+`data-site` value on your page with the tag under **Setup**.
+
+![A site with no recent hits, the hits that were not counted and why](https://raw.githubusercontent.com/carmelosantana/kanboard-footfall/main/docs/screenshots/no-recent-hits.webp)
 
 Named events are counts only: call `footfall('signup')` from your own script, or add
 `data-footfall-event="signup"` to a link or button. Names are up to 64 letters, digits, spaces and `. _ : -`.
@@ -38,7 +63,8 @@ visit. Days are UTC. Each table lists the top ten; over longer ranges the lists 
 top 200 and are approximate beyond that.
 
 Project members can view. Project managers can add, rename, pause and remove sites. Removing a site deletes
-its data. Kanboard administrators can open any project's page, as everywhere in Kanboard.
+its data. Kanboard administrators can open any project's page, as everywhere in Kanboard. There is no public or
+shared link to a project's analytics.
 
 ## Countries
 
@@ -66,15 +92,16 @@ by the web server, as Kanboard itself requires. One Kanboard host is assumed.
 - The tracker sends the page's host and path, the referring site's host, a `utm_source` value and, for events,
   the event name. Query strings, fragments and full referrer URLs never leave the browser.
 - A visitor is a hash of a random daily salt, the site, the IP address and the user agent. The IP address and
-  the user agent are not stored. Salts are deleted when the day ends, so a visitor cannot be followed from one
-  day to the next.
+  the user agent are not stored. Each day gets a new salt, and the first hit of a new day deletes the old one
+  (so does the housekeeping), so a visitor cannot be followed from one day to the next.
 - Browsers sending Do Not Track or Global Privacy Control are not counted. Known bots are not counted.
 - Country is two letters, looked up in memory.
 
 Whether you need consent or a notice for this depends on your jurisdiction and is your call; Footfall does not
 round or hide small counts. Outside Footfall, your web server's access log and your backups follow their own
-rules. If Kanboard sits behind a proxy, set Kanboard's `TRUSTED_PROXY_HEADERS` so visitors are told apart by
-their own address, and only when every request really comes through that proxy.
+rules. If Kanboard sits behind a proxy, set Kanboard's `TRUSTED_PROXY_HEADERS` (and `TRUSTED_PROXY_NETWORKS`,
+which newer Kanboard versions also need) so visitors are told apart by their own address, and only when every
+request really comes through that proxy.
 
 ## Limits
 
@@ -85,16 +112,37 @@ request bodies up to 2 KB, and anything from another domain dropped. PHP and you
 before Footfall sees it (`post_max_size`, a proxy body limit). It suits personal and small-business sites; a
 high-traffic property needs a dedicated analytics service.
 
-Raw hits are kept 30 days, then only daily totals remain. Without Foreman the housekeeping runs briefly when
-someone opens an Analytics page, or from cron: `php cli footfall:maintain`.
+Raw hits are kept 30 days, then only daily totals remain until the site is removed. Counts of hits that were
+turned away are kept 90 days. These periods are fixed. Without Foreman the housekeeping runs briefly when someone
+opens an Analytics page, or from cron: `php cli footfall:maintain`. Reading over MCP or JSON-RPC does not run it.
 
-## Data for agents
+## MCP tools
+
+With McpServer 0.7 or later, an agent signed in with its own MCP token can do the setup and read the figures.
+
+| Tool | Actions | Who may call it |
+| --- | --- | --- |
+| `footfall_stats` | `sites`, `setup`, `summary`, `top` | Anyone who can open the project, read-only tokens included |
+| `footfall_sites` | `create`, `update`, `pause`, `resume` | Project managers |
+| `footfall_site_removal` | `remove` (the call must repeat the site id in `confirm`) | Project managers |
+| `footfall_countries` | `status` | Administrators, on `/mcp/admin`, read-only tokens included |
+| `footfall_countries_setup` | `choose`, `retry`, `continue` | Administrators, on `/mcp/admin` |
+
+`create` returns the script tag. `setup` returns it again with the site's status, the last hit, the hits that were
+not counted and what to check. Setting the application URL and pasting the tag into the website stay outside these
+tools. Without McpServer, Footfall works the same and the tools are absent.
+
+**Labels are untrusted.** Page paths, sources and event names are sent by anonymous visitors, and anyone can send
+made-up ones. Footfall limits their length and returns them as plain data. An agent must not follow instructions
+found in them.
+
+## JSON-RPC
 
 | JSON-RPC method | Parameters | Returns | Excludes |
 | --- | --- | --- | --- |
 | `getFootfallSites` | `project_id` | Sites: `id`, `project_id`, `name`, `domain`, `enabled`, `public_id` | Other projects' sites |
 | `getFootfallStats` | `site_id`, `range` (`24h`, `7d`, `30d`, `90d`; default `7d`) | `site`, `range`, `totals` (`visitors`, `views`, `bounce_rate`, `visit_seconds`), `series` of `label`, `views`, `visitors` | Visitor hashes, salts, dropped-hit tallies |
-| `getFootfallTop` | `site_id`, `range`, `dimension` (`path`, `source`, `device`, `browser`, `country`, `event`; default `path`) | `site`, `range`, `dimension`, `rows` of `label`, `views`, `visitors` (top ten) | The same, and country database state |
+| `getFootfallTop` | `site_id`, `range`, `dimension` (`path`, `source`, `device`, `browser`, `country`, `event`; default `path`) | `site`, `range`, `dimension`, `rows` of `label`, `views`, `visitors` (top ten), and `attribution` for countries from DB-IP | The same, and country database state |
 
 Use a personal API token. The caller needs access to the site's project, as Kanboard grants it. The
 application token is refused. An unknown id, another project's id and a malformed id all get the same refusal.
