@@ -78,7 +78,10 @@ class Ingest extends Base
         $salt = $this->db->table('footfall_salts')->eq('day', $day)->findOneColumn('salt');
         if ($salt === false) {
             $salt = bin2hex(random_bytes(32));
-            if (!$this->db->table('footfall_salts')->insert(['day' => $day, 'salt' => $salt])) {
+            if ($this->db->table('footfall_salts')->insert(['day' => $day, 'salt' => $salt])) {
+                // Housekeeping may not be scheduled, so the first hit of a day ends the days before it.
+                $this->db->table('footfall_salts')->lt('day', $day)->remove();
+            } else {
                 // A concurrent insert may have set the salt for this day.
                 $salt = $this->db->table('footfall_salts')->eq('day', $day)->findOneColumn('salt');
                 if ($salt === false) {

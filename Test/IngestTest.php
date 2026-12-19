@@ -167,13 +167,12 @@ final class IngestTest extends FootfallTestCase
         $visitor = $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW);
         $this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $visitor);
         $this->assertSame($visitor, $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 1));
-        $this->assertNotSame($visitor, $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 86400));
         $other = $this->sites->create($this->projectId, 'Other', 'other.example', self::NOW);
         $this->assertNotSame($visitor, $this->ingest->visitor($other, self::IP, self::UA, self::NOW));
 
         $db = $this->container['db'];
-        $salts = $db->table('footfall_salts')->orderBy('day')->findAll();
-        $this->assertCount(2, $salts);
+        $salts = $db->table('footfall_salts')->findAll();
+        $this->assertCount(1, $salts);
         $this->assertMatchesRegularExpression('/\A[0-9a-f]{64}\z/', $salts[0]['salt']);
         $this->assertSame(substr(hash('sha256', $salts[0]['salt'].$this->siteId.self::IP.self::UA), 0, 32), $visitor);
 
@@ -187,6 +186,19 @@ final class IngestTest extends FootfallTestCase
                 }
             }
         }
+    }
+
+    public function testTheFirstHitOfANewDayDeletesOlderSalts(): void
+    {
+        $visitor = $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW);
+        $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW - 86400);
+        $salts = $this->container['db']->table('footfall_salts');
+        $this->assertSame(2, $salts->count());
+
+        $next = $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 86400);
+        $this->assertNotSame($visitor, $next);
+        $this->assertSame(['20261213'], array_map('strval', $this->container['db']->table('footfall_salts')->findAllByColumn('day')));
+        $this->assertSame($next, $this->ingest->visitor($this->siteId, self::IP, self::UA, self::NOW + 86401));
     }
 
     public function testHeaderCountrySource(): void
