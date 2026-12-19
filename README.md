@@ -45,7 +45,7 @@ The status at the top of the page says what Footfall sees, and every project mem
 Unless hits are arriving, the page also says what to check. **Not counted in the last 7 days** lists hits that
 reached Kanboard and were turned away: another domain, while paused, known bots, Do Not Track or Global Privacy
 Control, over the rate limit, or not a valid hit. While hits arrive, the same list is under **Setup**. Hits with
-an unknown site id belong to no project, so they are not shown: if nothing is listed at all, compare the
+an unknown site id belong to no project, so they are not counted: if nothing is listed at all, compare the
 `data-site` value on your page with the tag under **Setup**.
 
 ![A site with no recent hits, the hits that were not counted and why](https://raw.githubusercontent.com/carmelosantana/kanboard-footfall/main/docs/screenshots/no-recent-hits.webp)

@@ -59,7 +59,7 @@ final class Stats extends Base
         $this->db->table('footfall_salts')->lt('day', $today)->remove();
         $this->db->table('footfall_drops')->lt('day', self::day($now - Limits::DROP_DAYS * self::DAY))->remove();
         $sites = $this->db->table('footfall_sites')->columns('id');
-        $this->db->table('footfall_drops')->neq('site_id', 0)->notInSubquery('site_id', $sites)->remove();
+        $this->db->table('footfall_drops')->notInSubquery('site_id', $sites)->remove();
 
         $rolled = $pruned = 0;
         // Days before the day containing the grace cutoff ended by that cutoff.
@@ -210,12 +210,13 @@ final class Stats extends Base
     public function arrival(array $site, int $now): array
     {
         $siteId = (int) $site['id'];
-        $hits = $this->query('SELECT MAX(ts) AS last_hit, SUM(CASE WHEN ts > ? THEN 1 ELSE 0 END) AS recent
-            FROM footfall_events WHERE site_id = ?', [$now - self::DAY, $siteId])->fetch(PDO::FETCH_ASSOC);
+        // Two queries, so both use the (site_id, ts) index instead of reading every raw hit.
+        $last = $this->query('SELECT MAX(ts) FROM footfall_events WHERE site_id = ?', [$siteId])->fetchColumn();
+        $last = $last === null ? null : (int) $last;
+        $recent = (int) $this->query('SELECT COUNT(*) FROM footfall_events WHERE site_id = ? AND ts > ?',
+            [$siteId, $now - self::DAY])->fetchColumn();
         $drops = $this->query('SELECT reason, SUM(hits) AS total FROM footfall_drops
             WHERE site_id = ? AND day >= ? GROUP BY reason ORDER BY total DESC, reason', [$siteId, self::day($now - 6 * self::DAY)]);
-        $last = $hits['last_hit'] === null ? null : (int) $hits['last_hit'];
-        $recent = (int) $hits['recent'];
 
         return [
             'state' => match (true) {

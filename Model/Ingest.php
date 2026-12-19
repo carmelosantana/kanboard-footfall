@@ -13,15 +13,18 @@ class Ingest extends Base
         $day = (int) gmdate('Ymd', $now);
         $hit = $this->decode($body);
         if ($hit === null) {
-            return $this->drop(0, $day, 'body');
+            return 'body';
         }
 
         $site = $this->footfallSites->byPublicId($hit->s);
-        if ($site === null || (int) $site['enabled'] !== 1) {
-            return $this->drop((int) ($site['id'] ?? 0), $day, 'site');
+        if ($site === null) {
+            return 'site';
+        }
+        $siteId = (int) $site['id'];
+        if ((int) $site['enabled'] !== 1) {
+            return $this->drop($siteId, $day, 'site');
         }
 
-        $siteId = (int) $site['id'];
         $domain = $site['domain'];
         $host = strtolower($hit->h);
         if (($host !== $domain && $host !== 'www.'.$domain)
@@ -166,6 +169,7 @@ class Ingest extends Base
         return (int) $count->fetchColumn();
     }
 
+    /** Counted per known site only, so a request that names no site never writes. */
     private function drop(int $siteId, int $day, string $reason): string
     {
         $update = $this->db->getConnection()->prepare(

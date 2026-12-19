@@ -99,7 +99,8 @@ final class IngestTest extends FootfallTestCase
         ] as $body) {
             $this->assertSame('body', $this->ingest->record($body, ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW));
         }
-        $this->assertSame(12, $this->drops('body', 0));
+        // No site to name: an anonymous sender must not be able to cause a database write.
+        $this->assertSame(0, $this->container['db']->table('footfall_drops')->count());
 
         $this->assertSame('body', $this->record(['p' => 'javascript:alert(1)']));
         $this->assertSame('body', $this->record(['n' => 'sign up!']));
@@ -121,7 +122,7 @@ final class IngestTest extends FootfallTestCase
     {
         $unknownId = str_repeat($this->publicId[0] === 'x' ? 'y' : 'x', 16);
         $this->assertSame('site', $this->record(['s' => $unknownId, 'h' => 'wrong.example']));
-        $this->assertSame(1, $this->drops('site', 0));
+        $this->assertSame(0, $this->container['db']->table('footfall_drops')->count());
         $this->assertTrue($this->sites->setEnabled($this->projectId, $this->siteId, false));
         $this->assertSame('site', $this->record(['h' => 'wrong.example']));
         $this->assertSame(1, $this->drops('site', $this->siteId));
