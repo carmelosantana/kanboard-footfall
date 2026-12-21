@@ -19,6 +19,8 @@ use Kanboard\Plugin\Footfall\Model\McpFootfall;
 use Kanboard\Plugin\Footfall\Model\Sites;
 use Kanboard\Plugin\Footfall\Model\Stats;
 use Kanboard\Plugin\Footfall\Model\State;
+use Kanboard\Plugin\Footfall\Model\Umami;
+use Kanboard\Plugin\Footfall\Model\UmamiApi;
 use Pimple\Container;
 
 final class Plugin extends Base
@@ -34,6 +36,8 @@ final class Plugin extends Base
         $this->container['footfallLookup'] = static fn (Container $container): Lookup => new Lookup($container);
         $this->container['footfallIngest'] = static fn (Container $container): Ingest => new Ingest($container);
         $this->container['footfallCollector'] = static fn (Container $container): Collector => new Collector($container);
+        $this->container['footfallUmami'] = static fn (Container $container): Umami => new Umami($container);
+        $this->container['footfallUmamiApi'] = static fn (Container $container): UmamiApi => new UmamiApi($container);
 
         $this->container['footfallAccess'] = static fn (Container $container): Access => new Access($container);
         $this->container['footfallMaintenance'] = static fn (Container $container): Maintenance => new Maintenance($container);
@@ -59,6 +63,8 @@ final class Plugin extends Base
         ]]);
 
         $this->applicationAccessMap->add('FootfallCollectController', 'collect', Role::APP_PUBLIC);
+        $this->applicationAccessMap->add('FootfallUmamiController', 'api', Role::APP_PUBLIC);
+        $this->routeUmami();
         $this->applicationAccessMap->add('FootfallGeoController', '*', Role::APP_ADMIN);
         $this->projectAccessMap->add('FootfallController', '*', Role::PROJECT_VIEWER);
         $this->projectAccessMap->add('FootfallSiteController', '*', Role::PROJECT_MANAGER);
@@ -71,6 +77,37 @@ final class Plugin extends Base
                 ['FootfallGeoController', 'Footfall'] => ['settings'],
                 default => [],
             });
+    }
+
+    /**
+     * Umami clients append /api/send (and the read API its own paths) to a base URL. Kanboard's route table needs
+     * ENABLE_URL_REWRITE, so Footfall maps /footfall/api/… itself, also as /index.php/footfall/api/… for servers
+     * that pass PATH_INFO but do not rewrite.
+     */
+    private function routeUmami(): void
+    {
+        if (!isset($this->container['request']) || $this->request->getStringParam('controller') !== '') {
+            return;
+        }
+        $path = self::umamiPath((string) $this->request->getUri(), (string) $this->helper->url->dir());
+        if ($path !== null) {
+            $this->request->setParams(['controller' => 'FootfallUmamiController', 'action' => 'api', 'plugin' => 'Footfall', 'p' => $path]);
+        }
+    }
+
+    public static function umamiPath(string $uri, string $dir): ?string
+    {
+        $path = (string) parse_url($uri, PHP_URL_PATH);
+        $dir = rtrim($dir, '/');
+        if ($dir !== '' && str_starts_with($path, $dir.'/')) {
+            $path = substr($path, strlen($dir));
+        }
+        if (str_starts_with($path, '/index.php/')) {
+            $path = substr($path, strlen('/index.php'));
+        }
+        return preg_match('~\A/footfall(/api(?:/[A-Za-z0-9_.-]+)+)\z~', $path, $match) === 1 && !str_contains($match[1], '..')
+            ? $match[1]
+            : null;
     }
 
     /** Local handlers named by mcp-tools.json. McpServer asks for them; nothing else does. */
