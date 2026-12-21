@@ -4,7 +4,9 @@ namespace Kanboard\Plugin\Footfall\Model;
 
 final class Limits
 {
-    public const BODY_MAX = 2048;
+    public const BODY_MAX = 8192;
+    public const COMPAT_BODY_MAX = 16384;
+    public const BATCH_MAX = 25;
     public const PATH_MAX = 255;
     public const SOURCE_MAX = 190;
     public const NAME_MAX = 64;
