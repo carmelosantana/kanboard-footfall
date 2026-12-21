@@ -86,10 +86,13 @@ final class Plugin extends Base
      */
     private function routeUmami(): void
     {
-        if (!isset($this->container['request']) || $this->request->getStringParam('controller') !== '') {
+        // Raw globals: reading the request service here would freeze it before Kanboard has finished setting up.
+        $uri = $_SERVER['REQUEST_URI'] ?? '';
+        if (!is_string($uri) || $uri === '' || isset($_GET['controller'])) {
             return;
         }
-        $path = self::umamiPath((string) $this->request->getUri(), (string) $this->helper->url->dir());
+        $script = $_SERVER['SCRIPT_NAME'] ?? '/index.php';
+        $path = self::umamiPath($uri, str_replace('\\', '/', dirname(is_string($script) ? $script : '/index.php')).'/');
         if ($path !== null) {
             $this->request->setParams(['controller' => 'FootfallUmamiController', 'action' => 'api', 'plugin' => 'Footfall', 'p' => $path]);
         }
