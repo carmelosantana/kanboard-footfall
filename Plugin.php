@@ -19,6 +19,8 @@ use Kanboard\Plugin\Footfall\Model\McpFootfall;
 use Kanboard\Plugin\Footfall\Model\Sites;
 use Kanboard\Plugin\Footfall\Model\Stats;
 use Kanboard\Plugin\Footfall\Model\State;
+use Kanboard\Plugin\Footfall\Model\Goals;
+use Kanboard\Plugin\Footfall\Model\Report;
 use Kanboard\Plugin\Footfall\Model\Umami;
 use Kanboard\Plugin\Footfall\Model\UmamiApi;
 use Pimple\Container;
@@ -36,6 +38,8 @@ final class Plugin extends Base
         $this->container['footfallLookup'] = static fn (Container $container): Lookup => new Lookup($container);
         $this->container['footfallIngest'] = static fn (Container $container): Ingest => new Ingest($container);
         $this->container['footfallCollector'] = static fn (Container $container): Collector => new Collector($container);
+        $this->container['footfallReport'] = static fn (Container $container): Report => new Report($container);
+        $this->container['footfallGoals'] = static fn (Container $container): Goals => new Goals($container);
         $this->container['footfallUmami'] = static fn (Container $container): Umami => new Umami($container);
         $this->container['footfallUmamiApi'] = static fn (Container $container): UmamiApi => new UmamiApi($container);
 

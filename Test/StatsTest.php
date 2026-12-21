@@ -282,6 +282,7 @@ final class StatsTest extends FootfallTestCase
             'ts' => $ts,
             'day' => (int) gmdate('Ymd', $ts),
             'visitor' => sprintf('%032x', $visitor),
+            'visit' => sprintf('%016x', $visitor),
             'kind' => (int) ($name !== ''),
             'path' => $path,
             'name' => $name,

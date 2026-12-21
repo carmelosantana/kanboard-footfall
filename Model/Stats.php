@@ -17,15 +17,16 @@ final class Stats extends Base
     private const HOUR = 3600;
     private const DAY = 86400;
     private const MAINTENANCE_BATCH = 50;
-    private const EMPTY_TOTAL = ['views' => 0, 'visitors' => 0, 'bounces' => 0, 'seconds' => 0];
+    private const EMPTY_TOTAL = ['views' => 0, 'visitors' => 0, 'visits' => 0, 'bounces' => 0, 'seconds' => 0, 'value' => 0];
     private const OTHER = '(other)';
     private const VIEW_COUNT = 'SUM(CASE WHEN kind = 0 THEN 1 ELSE 0 END)';
 
     public function rollupDay(int $siteId, int $day): bool
     {
         return $this->withSiteWrite($siteId, function () use ($siteId, $day): bool {
-            $total = $this->rawTotal($siteId, 'day = ?', [$day]);
-            if ($total['visitors'] === 0 && $this->isRolled($siteId, $day)
+            $report = $this->footfallReport;
+            $total = $report->rawTotals($siteId, 'day = ?', [$day]);
+            if ($total['visitors'] === 0 && $total['events'] === 0 && $this->isRolled($siteId, $day)
                 && !$this->db->table('footfall_events')->eq('site_id', $siteId)->eq('day', $day)->exists()) {
                 return false;
             }
@@ -35,6 +36,14 @@ final class Stats extends Base
             foreach (self::DIMS as $dim) {
                 $this->rollupDimension($siteId, $day, $dim);
             }
+            foreach (array_diff(Report::DIMS, self::DIMS) as $dim) {
+                foreach ($report->rawBreakdown($siteId, $dim, 'day = ?', [$day], Limits::TOP_LABELS) as $row) {
+                    $this->insertDaily($key + ['dim' => $dim] + $row + self::EMPTY_TOTAL);
+                }
+            }
+            $this->rollupExtras($siteId, $day);
+            $this->rollupHours($siteId, $day);
+            unset($total['events']);
             $this->insertDaily($key + ['dim' => 'total', 'label' => ''] + $total);
             return true;
         });
@@ -45,6 +54,57 @@ final class Stats extends Base
         $key = ['site_id' => $siteId, 'day' => $day, 'dim' => $dim];
         foreach ($this->rawTop($siteId, $dim, 'day = ?', [$day], Limits::TOP_LABELS) as $row) {
             $this->insertDaily($key + $row + self::EMPTY_TOTAL);
+        }
+    }
+
+    /** Event properties, goal conversions, revenue and web vitals for one day, in the daily table's columns. */
+    private function rollupExtras(int $siteId, int $day): void
+    {
+        $report = $this->footfallReport;
+        $key = ['site_id' => $siteId, 'day' => $day];
+        $props = [];
+        foreach ($report->rawProps($siteId, 'day = ?', [$day]) as $row) {
+            $label = mb_strcut($row['name'].Report::PROP_SEP.$row['pkey'].Report::PROP_SEP.$row['pvalue'], 0, Limits::PATH_MAX, 'UTF-8');
+            $props[$label] = ($props[$label] ?? 0) + (int) $row['n'];
+        }
+        arsort($props);
+        foreach (array_slice($props, 0, Limits::TOP_LABELS, true) as $label => $count) {
+            $this->insertDaily($key + ['dim' => 'prop', 'label' => (string) $label, 'views' => $count] + self::EMPTY_TOTAL);
+        }
+        foreach ($this->footfallGoals->forSite($siteId) as $goal) {
+            $conversions = $report->goalConversions($siteId, $goal, 'day = ?', [$day]);
+            if ($conversions > 0) {
+                $this->insertDaily($key + ['dim' => 'goal', 'label' => (string) $goal['id'], 'views' => $conversions] + self::EMPTY_TOTAL);
+            }
+        }
+        foreach ($report->rawRevenue($siteId, 'day = ?', [$day]) as $currency => $cents) {
+            $this->insertDaily($key + ['dim' => 'revenue', 'label' => $currency, 'value' => $cents] + self::EMPTY_TOTAL);
+        }
+        foreach (array_keys(Report::VITALS) as $metric) {
+            $vital = $report->rawVital($siteId, $metric, $day, $day, null);
+            if ($vital['samples'] > 0) {
+                // A vital row keeps samples in views, the good / needs-improvement / poor counts in the next three
+                // columns and p75 × 1000 in value.
+                $this->insertDaily($key + ['dim' => 'vital', 'label' => $metric, 'views' => $vital['samples'], 'visitors' => $vital['good'],
+                    'bounces' => $vital['ni'], 'seconds' => $vital['poor'], 'value' => (int) round($vital['p75'] * 1000)] + self::EMPTY_TOTAL);
+            }
+        }
+    }
+
+    /** Views, visitors and visits per UTC hour, for hourly charts and the weekly grid once raw hits age out. */
+    private function rollupHours(int $siteId, int $day): void
+    {
+        $start = gmmktime(0, 0, 0, intdiv($day, 100) % 100, $day % 100, intdiv($day, 10000));
+        $this->db->table('footfall_hourly')->eq('site_id', $siteId)->gte('hour', intdiv($start, 3600))->lt('hour', intdiv($start, 3600) + 24)->remove();
+        $views = $this->query('SELECT h, SUM(n) AS views, COUNT(*) AS visitors FROM (SELECT FLOOR(ts / 3600) AS h, visitor, COUNT(*) AS n
+            FROM footfall_events WHERE site_id = ? AND day = ? AND kind = 0 GROUP BY FLOOR(ts / 3600), visitor) AS t GROUP BY h', [$siteId, $day])
+            ->fetchAll(PDO::FETCH_ASSOC);
+        $visits = $this->query('SELECT h, COUNT(*) AS visits FROM (SELECT FLOOR(ts / 3600) AS h, visit FROM footfall_events
+            WHERE site_id = ? AND day = ? AND kind = 0 GROUP BY FLOOR(ts / 3600), visit) AS t GROUP BY h', [$siteId, $day])
+            ->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach ($views as $row) {
+            $this->db->table('footfall_hourly')->insert(['site_id' => $siteId, 'hour' => (int) $row['h'], 'views' => (int) $row['views'],
+                'visitors' => (int) $row['visitors'], 'visits' => (int) ($visits[$row['h']] ?? 0)]);
         }
     }
 
@@ -118,56 +178,32 @@ final class Stats extends Base
             if (!$this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->eq('dim', 'browser')->exists()) {
                 $this->rollupDimension($siteId, $day, 'browser');
             }
+            $this->db->table('footfall_props')->eq('site_id', $siteId)->eq('day', $day)->remove();
+            $this->db->table('footfall_vitals')->eq('site_id', $siteId)->eq('day', $day)->remove();
             return $this->db->table('footfall_events')->eq('site_id', $siteId)->eq('day', $day)->remove();
         });
     }
 
+    /** The JSON-RPC and MCP shape of Report::summary(). */
     public function totals(int $siteId, string $range, int $now): array
     {
-        if ($range === '24h') {
-            $total = $this->rawTotal($siteId, 'ts >= ? AND ts <= ?', [self::hourStart($now), $now]);
-        } else {
-            $total = self::EMPTY_TOTAL;
-            foreach ($this->dailyRange($siteId, $range, 'total', $now) as [$row]) {
-                foreach ($total as $key => $value) {
-                    $total[$key] = $value + (int) $row[$key];
-                }
-            }
-        }
-
-        $visits = $total['visitors'];
-        $nonBounces = $visits - $total['bounces'];
+        $this->validateRange($range);
+        $summary = $this->footfallReport->summary(Query::fromRequest($siteId, ['range' => $range], $now));
         return [
-            'visitors' => $visits,
-            'views' => $total['views'],
-            'bounce_rate' => $visits === 0 ? 0 : (int) round(100 * $total['bounces'] / $visits),
-            'visit_seconds' => $nonBounces === 0 ? 0 : (int) round($total['seconds'] / $nonBounces),
+            'visitors' => $summary['visitors'],
+            'views' => $summary['views'],
+            'bounce_rate' => $summary['bounce_rate'],
+            'visit_seconds' => $summary['visit_seconds'],
         ];
     }
 
     public function series(int $siteId, string $range, int $now): array
     {
-        $series = [];
-        if ($range === '24h') {
-            $start = self::hourStart($now);
-            $sql = 'SELECT '.self::VIEW_COUNT.' AS views, COUNT(DISTINCT CASE WHEN kind = 0 OR EXISTS (
-                    SELECT 1 FROM footfall_events AS view_hit
-                    WHERE view_hit.site_id = hit.site_id AND view_hit.day = hit.day AND view_hit.visitor = hit.visitor
-                        AND view_hit.kind = 0 AND view_hit.ts >= ? AND view_hit.ts <= ?
-                ) THEN visitor END) AS visitors
-                FROM footfall_events AS hit WHERE site_id = ? AND ts >= ? AND ts <= ?';
-            $query = $this->db->getConnection()->prepare($sql);
-            for ($ts = $start; $ts <= $now; $ts += self::HOUR) {
-                $query->execute([$start, $now, $siteId, $ts, min($now, $ts + self::HOUR - 1)]);
-                $series[] = $this->labelRow(gmdate('H:00', $ts), $query->fetch(PDO::FETCH_ASSOC));
-                $query->closeCursor();
-            }
-        } else {
-            foreach ($this->dailyRange($siteId, $range, 'total', $now) as $ts => [$row]) {
-                $series[] = $this->labelRow(gmdate('Y-m-d', $ts), $row);
-            }
-        }
-        return $series;
+        $this->validateRange($range);
+        return array_map(
+            static fn (array $row): array => ['label' => $row['label'], 'views' => $row['views'], 'visitors' => $row['visitors']],
+            $this->footfallReport->series(Query::fromRequest($siteId, ['range' => $range], $now))
+        );
     }
 
     public function top(int $siteId, string $range, string $dim, int $now, int $limit = Limits::TOP_SHOWN): array
@@ -321,7 +357,7 @@ final class Stats extends Base
         $params = [$siteId, (int) ($dim === 'event'), ...$params];
         $order = " GROUP BY $column ORDER BY COUNT(*) DESC, label ASC LIMIT ?";
         $query = $this->query(
-            "SELECT $column AS label, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors
+            "SELECT $column AS label, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors, COUNT(DISTINCT visit) AS visits
              FROM footfall_events WHERE $where".$order,
             $params,
             $limit
@@ -336,7 +372,7 @@ final class Stats extends Base
                 'country' => '(unknown)',
                 default => $label,
             };
-            $rows[] = $this->labelRow($display, $row);
+            $rows[] = $this->labelRow($display, $row) + ['visits' => (int) $row['visits']];
         }
         $query->closeCursor();
         if (count($rows) < $limit) {
@@ -355,13 +391,13 @@ final class Stats extends Base
             $otherLimit = Limits::TOP_LABELS;
         }
         $other = $this->query(
-            "SELECT COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors
+            "SELECT COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors, COUNT(DISTINCT visit) AS visits
              FROM footfall_events WHERE $where AND $column NOT IN ($excluded)",
             $otherParams,
             $otherLimit
         )->fetch(PDO::FETCH_ASSOC);
         if ((int) $other['views'] > 0) {
-            $rows[] = $this->labelRow(self::OTHER, $other);
+            $rows[] = $this->labelRow(self::OTHER, $other) + ['visits' => (int) $other['visits']];
         }
         return $rows;
     }
@@ -388,6 +424,7 @@ final class Stats extends Base
 
     private function withSiteWrite(int $siteId, callable $write): bool
     {
+        $this->footfallReport->forget();
         $pdo = $this->db->getConnection();
         $pdo->beginTransaction();
         try {

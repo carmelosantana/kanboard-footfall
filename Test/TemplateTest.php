@@ -34,7 +34,7 @@ final class TemplateTest extends FootfallTestCase
         $db = $this->container['db'];
         $day = (int) gmdate('Ymd', $now);
         $this->assertTrue($db->table('footfall_events')->insert([
-            'site_id' => $site, 'day' => $day, 'ts' => $now, 'visitor' => str_repeat('a', 32),
+            'site_id' => $site, 'day' => $day, 'ts' => $now, 'visitor' => str_repeat('a', 32), 'visit' => str_repeat('a', 16),
             'kind' => 0, 'path' => '/', 'source' => $source, 'device' => 'desktop',
             'browser' => 'Firefox', 'country' => 'US', 'name' => '',
         ]));

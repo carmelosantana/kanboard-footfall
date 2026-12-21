@@ -1,0 +1,195 @@
+<?php
+
+namespace Kanboard\Plugin\Footfall\Test;
+
+use Kanboard\Plugin\Footfall\Model\Query;
+use Kanboard\Plugin\Footfall\Model\Report;
+
+final class ReportTest extends FootfallTestCase
+{
+    private Report $report;
+    private int $site;
+    private int $now;
+    private int $today;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->report = $this->container['footfallReport'];
+        $this->site = $this->sites->create($this->project(), 'Shop', 'shop.test', 0);
+        $this->now = strtotime('2026-12-13 14:30 UTC');
+        $this->today = strtotime('2026-12-13 00:00 UTC');
+    }
+
+    public function testQueriesComeFromRangesAndCustomDates(): void
+    {
+        $q = Query::fromRequest($this->site, ['range' => '7d'], $this->now);
+        $this->assertSame([strtotime('2026-12-07 00:00 UTC'), $this->now, 'day'], [$q->start, $q->end, $q->unit]);
+        $this->assertSame([strtotime('2026-11-30 00:00 UTC'), strtotime('2026-12-06 14:30 UTC')], [$q->previous()->start, $q->previous()->end]);
+        $this->assertSame(strtotime('2025-12-07 00:00 UTC'), $q->yearAgo()->start);
+
+        $day = Query::fromRequest($this->site, ['range' => '24h'], $this->now);
+        $this->assertSame(['hour', strtotime('2026-12-12 15:00 UTC')], [$day->unit, $day->start]);
+
+        $custom = Query::fromRequest($this->site, ['range' => 'custom', 'from' => '2026-12-01', 'to' => '2026-12-02'], $this->now);
+        $this->assertSame([strtotime('2026-12-01 00:00 UTC'), strtotime('2026-12-03 00:00 UTC') - 1, 'hour'], [$custom->start, $custom->end, $custom->unit]);
+        $this->assertSame('custom', $custom->range);
+
+        foreach ([
+            ['range' => 'custom', 'from' => '2026-12-05', 'to' => '2026-12-01'],
+            ['range' => 'custom', 'from' => 'yesterday', 'to' => '2026-12-01'],
+            ['range' => 'custom', 'from' => '2020-01-01', 'to' => '2026-12-01'],
+            ['range' => 'forever'],
+        ] as $bad) {
+            $this->assertSame('7d', Query::fromRequest($this->site, $bad, $this->now)->range, json_encode($bad));
+        }
+        $future = Query::fromRequest($this->site, ['range' => 'custom', 'from' => '2026-12-10', 'to' => '2027-01-10'], $this->now);
+        $this->assertSame($this->now, $future->end);
+
+        $filtered = Query::fromRequest($this->site, ['range' => '30d', 'f' => ['country' => 'DE', 'source' => '(direct)', 'bogus' => 'x', 'path' => ['no']]], $this->now);
+        $this->assertSame(['country' => 'DE', 'source' => ''], $filtered->filters);
+        $this->assertSame(['range' => '30d', 'f' => ['country' => 'DE', 'source' => '(direct)']], $filtered->params());
+        $this->assertSame(['range' => '30d', 'f' => ['source' => '(direct)']], $filtered->without('country')->params());
+        $this->assertSame('prev', Query::fromRequest($this->site, ['compare' => 'prev'], $this->now)->compare);
+        $this->assertSame('', Query::fromRequest($this->site, ['compare' => 'nope'], $this->now)->compare);
+    }
+
+    public function testVisitsBouncesAndComparisonMatchBeforeAndAfterRollup(): void
+    {
+        $yesterday = $this->today - 86400;
+        // Visitor 1: two visits yesterday (the second a bounce), one visit with an event today.
+        $this->hit($yesterday + 100, 1, 'v1a', '/');
+        $this->hit($yesterday + 400, 1, 'v1a', '/pricing');
+        $this->hit($yesterday + 9000, 1, 'v1b', '/blog');
+        $this->hit($this->today + 100, 1, 'v1c', '/');
+        $this->hit($this->today + 160, 1, 'v1c', '/', 'signup');
+        // Visitor 2: one bounce today. A hit in the previous week for the comparison.
+        $this->hit($this->today + 200, 2, 'v2a', '/pricing', '', ['country' => 'DE', 'channel' => 'Organic search']);
+        $this->hit($this->today - 8 * 86400, 3, 'v3a', '/');
+
+        $q = Query::fromRequest($this->site, ['range' => '7d', 'compare' => 'prev'], $this->now);
+        $expected = ['views' => 5, 'visitors' => 3, 'visits' => 4, 'bounces' => 2, 'seconds' => 360, 'events' => 1,
+            'bounce_rate' => 50, 'visit_seconds' => 180, 'views_per_visit' => 1.25];
+        $this->assertSame($expected, $this->report->summary($q));
+        $this->assertSame(1, $this->report->summary($q->previous())['visitors']);
+
+        $series = $this->report->series($q);
+        $this->assertCount(7, $series);
+        $this->assertSame(['label' => '2026-12-12', 'ts' => $yesterday, 'views' => 3, 'visitors' => 1, 'visits' => 2], $series[5]);
+        $this->assertSame(['label' => '2026-12-13', 'ts' => $this->today, 'views' => 2, 'visitors' => 2, 'visits' => 2], $series[6]);
+
+        $entry = $this->report->top($q, 'entry');
+        $this->assertSame(['/', '/blog', '/pricing'], array_column($entry, 'label'));
+        $this->assertSame([2, 1, 1], array_column($entry, 'visits'));
+        $this->assertSame(['/pricing', '/', '/blog'], array_column($this->report->top($q, 'exit'), 'label'));
+
+        $this->assertSame('done', $this->container['footfallStats']->maintain($this->now + 86400 * 2, PHP_INT_MAX)['status']);
+        $later = Query::fromRequest($this->site, ['range' => 'custom', 'from' => '2026-12-07', 'to' => '2026-12-13'], $this->now + 86400 * 2);
+        $this->assertSame($expected, $this->report->summary($later));
+        $this->assertSame($entry, $this->report->top($later, 'entry'));
+        $this->assertSame([['label' => 'Direct', 'views' => 4, 'visitors' => 2, 'visits' => 3], ['label' => 'Organic search', 'views' => 1, 'visitors' => 1, 'visits' => 1]],
+            $this->report->top($later, 'channel'));
+    }
+
+    public function testFiltersNarrowEveryReportAndEventFiltersSelectWholeVisits(): void
+    {
+        $this->hit($this->today + 100, 1, 'v1', '/', '', ['country' => 'DE']);
+        $this->hit($this->today + 110, 1, 'v1', '/pricing', '', ['country' => 'DE']);
+        $this->hit($this->today + 120, 1, 'v1', '/pricing', 'signup', ['country' => 'DE']);
+        $this->hit($this->today + 200, 2, 'v2', '/', '', ['country' => 'US']);
+
+        $de = Query::fromRequest($this->site, ['range' => '7d', 'f' => ['country' => 'DE']], $this->now);
+        $this->assertSame(2, $this->report->summary($de)['views']);
+        $this->assertSame([['label' => '/', 'views' => 1, 'visitors' => 1, 'visits' => 1], ['label' => '/pricing', 'views' => 1, 'visitors' => 1, 'visits' => 1]], $this->report->top($de, 'path'));
+
+        $signup = Query::fromRequest($this->site, ['range' => '7d', 'f' => ['event' => 'signup']], $this->now);
+        $this->assertSame(['views' => 2, 'visitors' => 1], array_intersect_key($this->report->summary($signup), ['views' => 0, 'visitors' => 0]));
+        $this->assertSame(['DE'], array_column($this->report->top($signup, 'country'), 'label'));
+        $this->assertFalse($this->report->partial($signup));
+        $old = Query::fromRequest($this->site, ['range' => '90d', 'f' => ['country' => 'DE']], $this->now);
+        $this->assertTrue($this->report->partial($old), 'Filters read raw hits, which are kept 30 days.');
+    }
+
+    public function testRealtimeDayHourGoalsFunnelEventsRevenueAndVitals(): void
+    {
+        $this->hit($this->now - 30, 1, 'v1', '/', '', ['device' => 'phone']);
+        $this->hit($this->now - 20, 1, 'v1', '/pricing');
+        $this->hit($this->now - 10, 1, 'v1', '/pricing', 'checkout', [], ['revenue' => 19.5, 'currency' => 'USD', 'plan' => 'pro']);
+        $this->hit($this->now - 400, 2, 'v2', '/blog/a');
+        $this->hit($this->now - 3000, 3, 'v3', '/pricing');
+        $this->hit($this->now - 2990, 3, 'v3', '/pricing', 'checkout', [], ['revenue' => 5, 'currency' => 'EUR']);
+
+        $live = $this->report->realtime($this->site, $this->now);
+        $this->assertSame(1, $live['active']);
+        $this->assertCount(30, $live['per_minute']);
+        $this->assertSame(3, $live['per_minute'][29]);
+        $this->assertSame(['ago' => 10, 'kind' => 'event', 'name' => 'checkout', 'path' => '/pricing', 'country' => '', 'device' => 'desktop'], $live['recent'][0]);
+
+        $q = Query::fromRequest($this->site, ['range' => '7d'], $this->now);
+        $grid = $this->report->dayHour($q);
+        $this->assertSame(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], $grid['rows']);
+        $this->assertSame(4, array_sum(array_map('array_sum', $grid['cells'])));
+        $this->assertSame(3, $grid['cells'][0][14], '2026-12-13 is a Sunday; views at 14:00 UTC.');
+
+        $goals = $this->container['footfallGoals'];
+        $pricing = $goals->create($this->site, 'Saw pricing', 'path', '/pri*');
+        $checkout = $goals->create($this->site, 'Checked out', 'event', 'checkout');
+        $this->assertSame(0, $goals->create($this->site, '', 'event', 'x'));
+        $results = array_column($this->report->goals($q), null, 'id');
+        $this->assertSame(['conversions' => 2, 'rate' => 66.7], array_intersect_key($results[$pricing], ['conversions' => 0, 'rate' => 0]));
+        $this->assertSame(2, $results[$checkout]['conversions']);
+
+        $funnel = $this->report->funnel($q, [['path', '/'], ['path', '/pricing'], ['event', 'checkout']]);
+        $this->assertSame([3, 1, 1, 1], array_merge([$funnel['visits']], array_column($funnel['steps'], 'visits')));
+
+        $events = $this->report->events($q);
+        $this->assertSame('checkout', $events[0]['name']);
+        $this->assertSame(2, $events[0]['count']);
+        $this->assertSame([['pro', 1]], $events[0]['props']['plan']);
+        $this->assertSame(['EUR' => 5.0, 'USD' => 19.5], $this->report->revenue($q));
+
+        $db = $this->container['db'];
+        foreach ([1000, 2000, 3000, 5000] as $lcp) {
+            $db->table('footfall_vitals')->insert(['site_id' => $this->site, 'ts' => $this->now, 'day' => 20261213, 'path' => '/', 'metric' => 'lcp', 'value' => $lcp]);
+        }
+        $vitals = $this->report->vitals($q);
+        $this->assertSame(['p75' => 3000.0, 'samples' => 4, 'good' => 50, 'ni' => 25, 'poor' => 25], array_intersect_key($vitals['lcp'], ['p75' => 0, 'samples' => 0, 'good' => 0, 'ni' => 0, 'poor' => 0]));
+        $this->assertArrayNotHasKey('inp', $vitals);
+    }
+
+    public function testAnEmptySiteReportsZerosNotErrors(): void
+    {
+        $q = Query::fromRequest($this->site, ['range' => '30d', 'compare' => 'yoy'], $this->now);
+        $this->assertSame(0, $this->report->summary($q)['visitors']);
+        $this->assertSame(0, $this->report->summary($q)['bounce_rate']);
+        $this->assertSame([], $this->report->top($q, 'path'));
+        $this->assertSame([], $this->report->events($q));
+        $this->assertSame([], $this->report->vitals($q));
+        $this->assertSame(0, $this->report->realtime($this->site, $this->now)['active']);
+    }
+
+    private function hit(int $ts, int $visitor, string $visit, string $path, string $name = '', array $columns = [], array $props = []): void
+    {
+        $db = $this->container['db'];
+        $this->assertTrue($db->table('footfall_events')->insert($columns + [
+            'site_id' => $this->site,
+            'ts' => $ts,
+            'day' => (int) gmdate('Ymd', $ts),
+            'visitor' => sprintf('%032x', $visitor),
+            'visit' => substr(hash('sha256', $visit), 0, 16),
+            'kind' => (int) ($name !== ''),
+            'path' => $path,
+            'name' => $name,
+            'source' => '',
+            'channel' => 'Direct',
+            'device' => 'desktop',
+            'browser' => 'Firefox',
+            'country' => '',
+        ]));
+        $id = (int) $db->getLastId();
+        foreach (\Kanboard\Plugin\Footfall\Model\Normalize::props($props) as [$key, $type, $value, $number]) {
+            $db->table('footfall_props')->insert(['event_id' => $id, 'site_id' => $this->site, 'day' => (int) gmdate('Ymd', $ts),
+                'pkey' => $key, 'ptype' => $type, 'pvalue' => $value, 'pnum' => $number]);
+        }
+    }
+}
