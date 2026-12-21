@@ -22,6 +22,7 @@ use Kanboard\Plugin\Footfall\Model\State;
 use Kanboard\Plugin\Footfall\Model\Goals;
 use Kanboard\Plugin\Footfall\Model\Report;
 use Kanboard\Plugin\Footfall\Model\Umami;
+use Kanboard\Plugin\Footfall\Model\Keys;
 use Kanboard\Plugin\Footfall\Model\UmamiApi;
 use Pimple\Container;
 
@@ -42,6 +43,7 @@ final class Plugin extends Base
         $this->container['footfallGoals'] = static fn (Container $container): Goals => new Goals($container);
         $this->container['footfallUmami'] = static fn (Container $container): Umami => new Umami($container);
         $this->container['footfallUmamiApi'] = static fn (Container $container): UmamiApi => new UmamiApi($container);
+        $this->container['footfallKeys'] = static fn (Container $container): Keys => new Keys($container);
 
         $this->container['footfallAccess'] = static fn (Container $container): Access => new Access($container);
         $this->container['footfallMaintenance'] = static fn (Container $container): Maintenance => new Maintenance($container);
@@ -68,6 +70,7 @@ final class Plugin extends Base
 
         $this->applicationAccessMap->add('FootfallCollectController', 'collect', Role::APP_PUBLIC);
         $this->applicationAccessMap->add('FootfallUmamiController', 'api', Role::APP_PUBLIC);
+        $this->applicationAccessMap->add('FootfallKeyController', '*', Role::APP_USER);
         $this->routeUmami();
         $this->applicationAccessMap->add('FootfallGeoController', '*', Role::APP_ADMIN);
         $this->projectAccessMap->add('FootfallController', '*', Role::PROJECT_VIEWER);
@@ -75,6 +78,7 @@ final class Plugin extends Base
         $this->helper->register('footfall', FootfallHelper::class);
         $this->hook->on('template:config:sidebar', ['template' => 'Footfall:geo/sidebar']);
         $this->hook->on('template:project:dropdown', ['template' => 'Footfall:project/dropdown']);
+        $this->hook->on('template:user:sidebar:actions', ['template' => 'Footfall:keys/sidebar']);
         $this->hook->on('kit:modules', static fn (string $controller, ?string $plugin): array =>
             match ([$controller, $plugin]) {
                 ['FootfallController', 'Footfall'] => ['charts', 'ops'],

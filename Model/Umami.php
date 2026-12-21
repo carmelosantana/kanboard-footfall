@@ -14,7 +14,7 @@ final class Umami extends Base
     private const CORS = [
         'Access-Control-Allow-Origin' => '*',
         'Access-Control-Allow-Methods' => 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers' => 'Content-Type, Authorization, x-umami-website-id, x-umami-hostname, x-umami-cache, x-umami-share-token',
+        'Access-Control-Allow-Headers' => 'Content-Type, Authorization, x-umami-website-id, x-umami-hostname, x-umami-cache, x-umami-share-token, x-umami-api-key',
         'Access-Control-Max-Age' => '86400',
     ];
 

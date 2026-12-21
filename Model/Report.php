@@ -235,10 +235,69 @@ final class Report extends Base
         ], $rows);
     }
 
+    /** Distinct visitors seen in the last five minutes. */
+    public function active(int $siteId, int $now): int
+    {
+        return (int) $this->query('SELECT COUNT(DISTINCT visitor) FROM footfall_events WHERE site_id = ? AND ts > ? AND ts <= ?',
+            [$siteId, $now - 300, $now])->fetchColumn();
+    }
+
+    /**
+     * Umami's realtime shape for the last 30 minutes: views by path and referrer, visitors by country, the latest
+     * events, a per-minute series and totals. Each map holds at most 20 entries.
+     */
+    public function live(int $siteId, int $now): array
+    {
+        $since = $now - 1800;
+        $window = [$siteId, $since, $now];
+        $map = function (string $sql, array $params): array {
+            $out = [];
+            foreach ($this->query($sql, $params)->fetchAll(PDO::FETCH_NUM) as [$label, $n]) {
+                $out[(string) $label] = (int) $n;
+            }
+            return $out;
+        };
+        $urls = $map('SELECT path, COUNT(*) AS n FROM footfall_events WHERE site_id = ? AND ts > ? AND ts <= ? AND kind = 0
+            GROUP BY path ORDER BY COUNT(*) DESC, path ASC LIMIT 20', $window);
+        $referrers = $map("SELECT source, COUNT(*) AS n FROM footfall_events WHERE site_id = ? AND ts > ? AND ts <= ? AND kind = 0
+            AND source <> '' GROUP BY source ORDER BY COUNT(*) DESC, source ASC LIMIT 20", $window);
+        $countries = $map("SELECT country, COUNT(DISTINCT visitor) AS n FROM footfall_events WHERE site_id = ? AND ts > ? AND ts <= ?
+            AND country <> '' GROUP BY country ORDER BY COUNT(DISTINCT visitor) DESC, country ASC LIMIT 20", $window);
+        $totals = $this->query("SELECT SUM(CASE WHEN kind = 0 THEN 1 ELSE 0 END) AS views,
+                COUNT(DISTINCT CASE WHEN kind = 0 THEN visitor END) AS visitors, SUM(kind) AS events,
+                COUNT(DISTINCT CASE WHEN country <> '' THEN country END) AS countries
+            FROM footfall_events WHERE site_id = ? AND ts > ? AND ts <= ?", $window)->fetch(PDO::FETCH_ASSOC);
+
+        $series = ['views' => [], 'visitors' => []];
+        $minutes = [];
+        $rows = $this->query('SELECT FLOOR((ts - ? - 1) / 60) AS b, SUM(CASE WHEN kind = 0 THEN 1 ELSE 0 END) AS views,
+                COUNT(DISTINCT CASE WHEN kind = 0 THEN visitor END) AS visitors
+            FROM footfall_events WHERE site_id = ? AND ts > ? AND ts <= ? GROUP BY FLOOR((ts - ? - 1) / 60)',
+            [$since, $siteId, $since, $now, $since]);
+        foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $minutes[(int) $row['b']] = $row;
+        }
+        for ($i = 0; $i < 30; ++$i) {
+            $x = gmdate('Y-m-d H:i:00', $since + $i * 60);
+            $series['views'][] = ['x' => $x, 'y' => (int) ($minutes[$i]['views'] ?? 0)];
+            $series['visitors'][] = ['x' => $x, 'y' => (int) ($minutes[$i]['visitors'] ?? 0)];
+        }
+
+        $events = [];
+        foreach ($this->realtime($siteId, $now)['recent'] as $row) {
+            $events[] = ['createdAt' => gmdate('Y-m-d\TH:i:s\Z', $now - $row['ago']), 'eventType' => $row['kind'] === 'event' ? 2 : 1,
+                'eventName' => $row['name'], 'urlPath' => $row['path'], 'country' => $row['country'], 'device' => $row['device']];
+        }
+        return [
+            'countries' => $countries, 'urls' => $urls, 'referrers' => $referrers, 'events' => $events, 'series' => $series,
+            'totals' => ['views' => (int) $totals['views'], 'visitors' => (int) $totals['visitors'],
+                'events' => (int) $totals['events'], 'countries' => (int) $totals['countries']],
+        ];
+    }
+
     public function realtime(int $siteId, int $now): array
     {
-        $active = (int) $this->query('SELECT COUNT(DISTINCT visitor) FROM footfall_events WHERE site_id = ? AND ts > ? AND ts <= ?',
-            [$siteId, $now - 300, $now])->fetchColumn();
+        $active = $this->active($siteId, $now);
         $perMinute = array_fill(0, 30, 0);
         $buckets = $this->query('SELECT FLOOR((ts - ? - 1) / 60) AS b, COUNT(*) AS n FROM footfall_events
             WHERE site_id = ? AND ts > ? AND ts <= ? GROUP BY FLOOR((ts - ? - 1) / 60)',
