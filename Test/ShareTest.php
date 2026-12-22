@@ -42,6 +42,16 @@ final class ShareTest extends FootfallTestCase
         $this->assertStringNotContainsString('<div class="ff-share">', $html);
     }
 
+    public function testASharedPageWithoutDataShowsNoSetupOrAppKey(): void
+    {
+        $app = $this->sites->create($this->projectId, 'Phone app', '', time(), 'app');
+        $key = $this->sites->find($this->projectId, $app)['app_key'];
+        [$html] = $this->show(['token' => $this->sites->setShare($this->projectId, $app, true)]);
+        $this->assertStringContainsString('Phone app', $html);
+        $this->assertStringNotContainsString($key, $html);
+        $this->assertStringNotContainsString('ff-install', $html);
+    }
+
     public function testRevokedMissingAndMalformedTokensAreRefused(): void
     {
         $token = $this->sites->setShare($this->projectId, $this->siteId, true);

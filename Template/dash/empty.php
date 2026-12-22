@@ -27,9 +27,11 @@ $hint = $this->footfall->arrivalHint($site, $arrival);
                 </table>
             <?php endif ?>
         </article>
+        <?php if (empty($shared)): ?>
         <article class="ff-card" id="ff-install">
             <h3 class="ff-q"><?= ($site['kind'] ?? 'web') === 'app' ? t('Connect the app') : t('Install the tag') ?></h3>
             <?= $this->render('Footfall:analytics/setup', ['site' => $site]) ?>
         </article>
+        <?php endif ?>
     </div>
 </section>

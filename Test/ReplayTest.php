@@ -46,7 +46,7 @@ final class ReplayTest extends FootfallTestCase
         $this->assertSame([2, 51, 3, 1], [(int) $row['chunks'], (int) $row['bytes'], (int) $row['clicks'], (int) $row['rage']]);
 
         $events = $this->container['footfallReplay']->events((int) $row['id']);
-        $this->assertSame([['type' => 4, 'timestamp' => 1], ['type' => 2, 'timestamp' => 2]], $events);
+        $this->assertSame([['type' => 4, 'timestamp' => 1, 'data' => []], ['type' => 2, 'timestamp' => 2, 'data' => []]], $events);
 
         $next = $this->start(['p' => '/checkout', 't' => $token]);
         $this->assertSame(0, json_decode($started['body'], true)['q']);
@@ -78,6 +78,61 @@ final class ReplayTest extends FootfallTestCase
         $this->container['configModel']->save(['footfall_replay_off' => '1']);
         $this->container['memoryCache']->flush();
         $this->assertSame(403, $this->start()['status'], 'The server kill switch stops every recording.');
+    }
+
+    public function testEveryChunkChecksTheDiskAndThePrivacySignals(): void
+    {
+        $this->replay(true);
+        $this->view('/');
+        $free = 300 * 1048576;
+        $this->container['footfallFreeBytes'] = $this->container->protect(static function () use (&$free): int {
+            return $free;
+        });
+        $token = json_decode($this->start()['body'], true)['t'];
+        $this->assertSame(204, $this->chunk(['t' => $token, 'q' => 0, 'd' => '[]'])['status']);
+        $free = Replay::FREE_MIN;
+        $this->assertSame(507, $this->chunk(['t' => $token, 'q' => 1, 'd' => '[]'])['status'], 'The chunk itself would pass the floor.');
+        $free = 300 * 1048576;
+        $this->assertSame(403, $this->chunk(['t' => $token, 'q' => 1, 'd' => '[]'], ['HTTP_SEC_GPC' => '1'])['status']);
+    }
+
+    public function testExcludedPathsAreNotRecorded(): void
+    {
+        $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['replay' => true, 'exclude' => '/account/*']));
+        $this->view('/');
+        $token = json_decode($this->start()['body'], true)['t'];
+        $this->assertSame(403, $this->start(['p' => '/account/billing', 't' => $token])['status']);
+    }
+
+    public function testPlaybackDropsUrlsTextAndAttributesARecorderShouldNeverHaveSent(): void
+    {
+        $this->replay(true);
+        $this->view('/');
+        $token = json_decode($this->start()['body'], true)['t'];
+        $events = [
+            ['type' => 4, 'timestamp' => 1, 'data' => ['href' => 'https://example.com/a?email=alice%40example.com#SECRET', 'width' => 800, 'height' => 600]],
+            ['type' => 2, 'timestamp' => 2, 'data' => ['node' => ['type' => 0, 'id' => 1, 'childNodes' => [
+                ['type' => 2, 'id' => 2, 'tagName' => 'a', 'attributes' => ['class' => 'btn', 'href' => '/u?t=SECRET', 'title' => 'SECRET', 'aria-label' => 'SECRET', 'data-user' => 'SECRET', 'onclick' => 'SECRET'],
+                    'childNodes' => [['type' => 3, 'id' => 3, 'textContent' => 'SECRET x'], ['type' => 5, 'id' => 4, 'textContent' => 'SECRET']]],
+                ['type' => 2, 'id' => 5, 'tagName' => 'style', 'attributes' => ['_cssText' => 'a{color:#123456;background:url(/i?t=SECRET)}'], 'childNodes' => []],
+            ]], 'initialOffset' => ['top' => 0, 'left' => 0]]],
+            ['type' => 3, 'timestamp' => 3, 'data' => ['source' => 0, 'texts' => [['id' => 3, 'value' => 'SECRET']], 'removes' => [], 'adds' => [],
+                'attributes' => [['id' => 2, 'attributes' => ['class' => 'on', 'href' => '/?SECRET', 'style' => ['background' => 'url(/SECRET)', 'top' => false]]]]]],
+            ['type' => 3, 'timestamp' => 4, 'data' => ['source' => 5, 'id' => 2, 'text' => 'SECRET', 'isChecked' => false]],
+            ['type' => 5, 'timestamp' => 5, 'data' => ['tag' => 'SECRET']],
+            ['type' => 3, 'timestamp' => 6, 'data' => ['source' => 11, 'payload' => ['SECRET']]],
+            ['type' => 3, 'timestamp' => 7, 'data' => ['source' => 2, 'type' => 2, 'id' => 2, 'x' => 1, 'y' => 2]],
+        ];
+        $this->assertSame(204, $this->chunk(['t' => $token, 'q' => 0, 'd' => json_encode($events)])['status']);
+        $out = $this->container['footfallReplay']->events((int) $this->recording($token)['id']);
+        $json = json_encode($out, JSON_UNESCAPED_SLASHES);
+        $this->assertStringNotContainsString('SECRET', $json);
+        $this->assertStringNotContainsString('alice', $json);
+        $this->assertSame([4, 2, 3, 3, 3], array_column($out, 'type'));
+        $this->assertSame('https://example.com/a', $out[0]['data']['href']);
+        $this->assertStringContainsString('****** *', $json);
+        $this->assertStringContainsString('a{color:#123456;background:none}', $json);
+        $this->assertSame(['source' => 2, 'type' => 2, 'id' => 2, 'x' => 1, 'y' => 2], $out[4]['data']);
     }
 
     public function testEachSiteRecordsAtMostItsDailyCap(): void
@@ -123,11 +178,11 @@ final class ReplayTest extends FootfallTestCase
         $db = $this->container['db'];
         $this->assertTrue($db->table('footfall_recordings')->insert($this->row('a'.str_repeat('0', 31), self::NOW - 60) + ['chunks' => 3]));
         $id = (int) $db->table('footfall_recordings')->eq('token', 'a'.str_repeat('0', 31))->findOneColumn('id');
-        foreach (['+[{"type":4', '.}]', '.[{"type":3,"data":"</script>"}]'] as $seq => $data) {
+        foreach (['+[{"type":4', '.,"timestamp":1}]', '.[{"type":3,"timestamp":2,"data":"</script>"},{"type":1,"timestamp":3}]'] as $seq => $data) {
             $this->assertTrue($db->table('footfall_chunks')->insert(['recording_id' => $id, 'seq' => $seq, 'ts' => self::NOW, 'data' => $data]));
         }
         $this->assertTrue($db->table('footfall_chunks')->insert(['recording_id' => $id, 'seq' => 3, 'ts' => self::NOW, 'data' => '.[oops']));
-        $this->assertSame([['type' => 4], ['type' => 3, 'data' => '</script>']], $this->container['footfallReplay']->events($id));
+        $this->assertSame([['type' => 4, 'timestamp' => 1, 'data' => []], ['type' => 1, 'timestamp' => 3, 'data' => []]], $this->container['footfallReplay']->events($id));
 
         $this->assertTrue($db->table('footfall_recordings')->insert($this->row('b'.str_repeat('0', 31), self::NOW - Replay::DAYS * 86400 - 1) + ['chunks' => 1]));
         $old = (int) $db->table('footfall_recordings')->eq('token', 'b'.str_repeat('0', 31))->findOneColumn('id');

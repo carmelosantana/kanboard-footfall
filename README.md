@@ -120,9 +120,13 @@ with the first housekeeping run on or after Monday, through Kanboard's own email
 
 With **Heatmaps** on, the tag gains `data-heatmaps` (copy it again from Setup). The tracker then sends, per click, a
 short CSS selector for the element, where in the element the click landed (rounded), and whether it was a rage
-click; on leaving the page it sends how far down the visitor scrolled, in bands of 10%. Nothing identifies the
-visitor and Footfall keeps only counters per page. A page's heatmap appears once at least five visitors have
-clicked or scrolled.
+click; on leaving the page it sends how far down the visitor scrolled, in bands of 10%. Footfall keeps counters per
+page, never who clicked. Email addresses and long numbers are taken out of labels, and ids or classes with long
+numbers are not used in selectors.
+
+An element, a grid cell or a page appears once five different people have used it, counted per day and added up. To
+count people, Footfall keeps a hash of the day's visitor and the element until that day ends, then deletes it. A site
+keeps at most 5,000 such first uses a day; later ones are not drawn.
 
 **Open on page** in the heatmap card opens your own site with the heatmap drawn over it: glowing outlines and
 counts on the most clicked elements, and how many people reached each part of the page. The link carries a signed
@@ -137,6 +141,8 @@ Recording uses [rrweb](https://github.com/rrweb-io/rrweb) 2.4.1 (MIT), shipped w
 `Assets/vendor/rrweb` and loaded only on consent.
 
 - All text and every input is masked in the browser; images, video, audio, canvas, SVG and iframes are not recorded.
+  Addresses lose their query string and fragment, and only attributes needed for layout are kept. The same cleaning
+  runs again when a recording is read.
   Do Not Track, Global Privacy Control and bots are refused, as is a visitor Footfall has not counted.
 - The replay sample (percent of consenting visits) is set per site. Caps: 48 KB per chunk, 2 MB or 400 chunks per
   recording, 200 recordings per site per day; recording stops when the server has less than 256 MB free.
@@ -202,8 +208,9 @@ The public id in the tag is visible in your page source, and nothing proves a hi
 someone can send made-up hits for your site. Footfall bounds the damage, not the truth: 600 stored hits per
 site per minute and 60 per visitor per minute (counted without a lock, so a burst can overshoot slightly),
 request bodies up to 8 KB (16 KB on the Umami endpoints, 25 hits per batch), and anything from another domain
-dropped. PHP and your proxy bound the request
-before Footfall sees it (`post_max_size`, a proxy body limit). It suits personal and small-business sites; a
+dropped. Apps are limited by when their events arrive, not by the time they claim: 60 a minute per device, 300 per
+address and 600 per site. Page-leave beacons and Umami performance reports are limited to 60 a minute per address and
+600 per site. PHP and your proxy bound the request before Footfall sees it (`post_max_size`, a proxy body limit). It suits personal and small-business sites; a
 high-traffic property needs a dedicated analytics service.
 
 Raw hits are kept 30 days, then only daily totals remain until the site is removed. Counts of hits that were
@@ -257,5 +264,5 @@ There are no write methods.
 Tables `footfall_sites`, `footfall_events`, `footfall_daily`, `footfall_hourly`, `footfall_props`,
 `footfall_vitals`, `footfall_goals`, `footfall_funnels`, `footfall_notes`, `footfall_heat_el`, `footfall_heat_grid`,
 `footfall_heat_scroll`, `footfall_recordings`, `footfall_chunks`, `footfall_replay_views`, `footfall_keys`,
-`footfall_salts`, `footfall_drops` and `footfall_state`. Deleting a project deletes its sites and their data. Removing the plugin files leaves the
+`footfall_heat_seen`, `footfall_rate`, `footfall_salts`, `footfall_drops` and `footfall_state`. Deleting a project deletes its sites and their data. Removing the plugin files leaves the
 tables and the `data/footfall` folder in place.

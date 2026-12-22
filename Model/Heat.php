@@ -8,7 +8,8 @@ use Throwable;
 
 /**
  * Heatmap counters. Clicks are kept per element (a short selector and a label) and per cell of a coarse page grid,
- * scroll depth per tenth of the page. Nothing per visitor; an element shows only once it has K clicks.
+ * scroll depth per tenth of the page. Everything shows only once K different people (counted per day) are behind it;
+ * who was counted is a one-way hash per counter, dropped when the day ends.
  */
 final class Heat extends Base
 {
@@ -19,6 +20,8 @@ final class Heat extends Base
     public const LINES = 400;
     public const BANDS = 10;
     public const K = 5;
+    /** New counters a site can start per day and table; known ones keep counting past it. */
+    public const KEYS_PER_DAY = 5000;
     public const OVERLAY_SECONDS = 1800;
     private const OVERLAY_ELEMENTS = 50;
 
@@ -43,13 +46,16 @@ final class Heat extends Base
                 || $col < 0 || $col >= self::COLS || $line < 0 || $line > self::LINES || ($rage !== 0 && $rage !== 1)) {
                 return null;
             }
-            $clicks[] = [Normalize::stripControl($selector), trim(Normalize::stripControl($label)), $col, $line, $rage];
+            $selector = Normalize::selector(Normalize::stripControl($selector));
+            if ($selector !== '') {
+                $clicks[] = [$selector, Normalize::label($label), $col, $line, $rage];
+            }
         }
         return $clicks;
     }
 
     /** @param list<array{string, string, int, int, int}> $clicks */
-    public function add(int $siteId, int $day, string $path, string $device, array $clicks, ?int $band): void
+    public function add(int $siteId, int $day, string $path, string $device, array $clicks, ?int $band, string $visitor): void
     {
         $elements = $cells = [];
         foreach ($clicks as [$selector, $label, $col, $line, $rage]) {
@@ -71,11 +77,11 @@ final class Heat extends Base
             $pdo->beginTransaction();
         }
         try {
-            $this->bump('footfall_heat_el', $base, $elements, ['clicks', 'rage']);
-            $this->bump('footfall_heat_grid', $base, $cells, ['clicks']);
+            $this->bump('footfall_heat_el', $base, $this->admit('footfall_heat_el', $base, $elements, $visitor), ['clicks', 'rage', 'people']);
+            $this->bump('footfall_heat_grid', $base, $this->admit('footfall_heat_grid', $base, $cells, $visitor), ['clicks', 'people']);
             if ($band !== null) {
                 $key = self::key($path, $device, 'band', (string) $band);
-                $this->bump('footfall_heat_scroll', $base, [$key => ['band' => $band, 'views' => 1]], ['views']);
+                $this->bump('footfall_heat_scroll', $base, $this->admit('footfall_heat_scroll', $base, [$key => ['band' => $band, 'views' => 1]], $visitor), ['views', 'people']);
             }
             if ($ownTx) {
                 $pdo->commit();
@@ -88,43 +94,46 @@ final class Heat extends Base
         }
     }
 
-    /** @return list<array{selector: string, label: string, clicks: int, rage: int}> elements with at least K clicks */
+    /** @return list<array{selector: string, label: string, clicks: int, rage: int}> elements K people clicked */
     public function elements(int $siteId, string $path, int $firstDay, int $lastDay, int $limit = 20): array
     {
         $rows = $this->query('SELECT selector, label, SUM(clicks) AS clicks, SUM(rage) AS rage FROM footfall_heat_el
-            WHERE site_id = ? AND path = ? AND day >= ? AND day <= ? GROUP BY selector, label HAVING SUM(clicks) >= '.self::K.'
+            WHERE site_id = ? AND path = ? AND day >= ? AND day <= ? GROUP BY selector, label HAVING SUM(people) >= '.self::K.'
             ORDER BY clicks DESC, selector LIMIT '.max(1, $limit), [$siteId, $path, $firstDay, $lastDay]);
         return array_map(static fn (array $r): array => [
             'selector' => $r['selector'], 'label' => $r['label'], 'clicks' => (int) $r['clicks'], 'rage' => (int) $r['rage'],
         ], $rows);
     }
 
-    /** @return list<array{path: string, clicks: int, views: int}> pages with heat, most viewed first */
+    /** @return list<array{path: string, clicks: int, views: int}> pages K people left a scroll depth on, most viewed first */
     public function pages(int $siteId, int $firstDay, int $lastDay, int $limit = 20): array
     {
         $params = [$siteId, $firstDay, $lastDay];
         $pages = [];
-        foreach ($this->query('SELECT path, SUM(views) AS n FROM footfall_heat_scroll WHERE site_id = ? AND day >= ? AND day <= ? GROUP BY path', $params) as $r) {
+        foreach ($this->query('SELECT path, SUM(views) AS n FROM footfall_heat_scroll WHERE site_id = ? AND day >= ? AND day <= ? GROUP BY path HAVING SUM(people) >= '.self::K, $params) as $r) {
             $pages[$r['path']] = ['path' => $r['path'], 'clicks' => 0, 'views' => (int) $r['n']];
         }
         foreach ($this->query('SELECT path, SUM(clicks) AS n FROM footfall_heat_el WHERE site_id = ? AND day >= ? AND day <= ? GROUP BY path', $params) as $r) {
-            $pages[$r['path']] ??= ['path' => $r['path'], 'clicks' => 0, 'views' => 0];
-            $pages[$r['path']]['clicks'] = (int) $r['n'];
+            if (isset($pages[$r['path']])) {
+                $pages[$r['path']]['clicks'] = (int) $r['n'];
+            }
         }
         usort($pages, static fn (array $a, array $b): int => [$b['views'], $b['clicks'], $a['path']] <=> [$a['views'], $a['clicks'], $b['path']]);
         return array_slice($pages, 0, $limit);
     }
 
-    /** @return list<float> the share of views (percent) that reached each tenth of the page, 0 to 10; [] with fewer than K views */
+    /** @return list<float> the share of views (percent) that reached each tenth of the page, 0 to 10; [] with fewer than K people */
     public function reach(int $siteId, string $path, int $firstDay, int $lastDay): array
     {
         $views = array_fill(0, self::BANDS + 1, 0);
-        foreach ($this->query('SELECT band, SUM(views) AS n FROM footfall_heat_scroll WHERE site_id = ? AND path = ? AND day >= ? AND day <= ? GROUP BY band',
+        $people = 0;
+        foreach ($this->query('SELECT band, SUM(views) AS n, SUM(people) AS people FROM footfall_heat_scroll WHERE site_id = ? AND path = ? AND day >= ? AND day <= ? GROUP BY band',
             [$siteId, $path, $firstDay, $lastDay]) as $r) {
             $views[(int) $r['band']] = (int) $r['n'];
+            $people += (int) $r['people'];
         }
         $total = array_sum($views);
-        if ($total < self::K) {
+        if ($people < self::K) {
             return [];
         }
         $reach = [];
@@ -136,11 +145,11 @@ final class Heat extends Base
         return $reach;
     }
 
-    /** @return list<array{col: int, line: int, clicks: int}> grid cells with at least K clicks, for the on-page overlay */
+    /** @return list<array{col: int, line: int, clicks: int}> grid cells K people clicked, for the on-page overlay */
     public function grid(int $siteId, string $path, string $device, int $firstDay, int $lastDay): array
     {
         $rows = $this->query('SELECT col, line, SUM(clicks) AS clicks FROM footfall_heat_grid
-            WHERE site_id = ? AND path = ? AND device = ? AND day >= ? AND day <= ? GROUP BY col, line HAVING SUM(clicks) >= '.self::K.'
+            WHERE site_id = ? AND path = ? AND device = ? AND day >= ? AND day <= ? GROUP BY col, line HAVING SUM(people) >= '.self::K.'
             ORDER BY line, col LIMIT 2000', [$siteId, $path, $device, $firstDay, $lastDay]);
         return array_map(static fn (array $r): array => ['col' => (int) $r['col'], 'line' => (int) $r['line'], 'clicks' => (int) $r['clicks']], $rows);
     }
@@ -220,6 +229,44 @@ final class Heat extends Base
     private static function key(string ...$parts): string
     {
         return substr(hash('sha256', implode("\0", $parts)), 0, 16);
+    }
+
+    /**
+     * The rows that may be written, each with people = 1 when this visitor is new to it. A site past its daily number
+     * of counters gets no new ones. Past K people a day a counter stops remembering who, so that list stays short.
+     */
+    private function admit(string $table, array $base, array $rows, string $visitor): array
+    {
+        if ($rows === []) {
+            return [];
+        }
+        $scope = [$base['site_id'], $base['day']];
+        $known = array_column($this->query("SELECT hkey, people FROM $table WHERE site_id = ? AND day = ? AND hkey IN ("
+            .implode(', ', array_fill(0, count($rows), '?')).')', [...$scope, ...array_map('strval', array_keys($rows))]), 'people', 'hkey');
+        $new = array_diff_key($rows, $known);
+        if ($new !== []) {
+            $used = $this->query("SELECT COUNT(*) AS n FROM (SELECT 1 AS one FROM $table WHERE site_id = ? AND day = ? LIMIT ".self::KEYS_PER_DAY.') AS k', $scope);
+            $rows = array_diff_key($rows, array_slice($new, max(0, self::KEYS_PER_DAY - (int) $used[0]['n']), null, true));
+        }
+        $page = null;
+        if ($table === 'footfall_heat_scroll') {
+            // Scroll depth is judged per page, and one person can leave several depths.
+            $page = (int) ($this->query("SELECT SUM(people) AS n FROM $table WHERE site_id = ? AND day = ? AND path = ?", [...$scope, $base['path']])[0]['n'] ?? 0);
+        }
+        foreach ($rows as $key => $row) {
+            $who = self::key($table, $page === null ? (string) $key : $base['path'], $visitor);
+            $rows[$key]['people'] = (int) (($page ?? (int) ($known[$key] ?? 0)) < self::K && $this->firstToday($scope, $who));
+        }
+        return $rows;
+    }
+
+    private function firstToday(array $scope, string $who): bool
+    {
+        $pdo = $this->db->getConnection();
+        $insert = $this->db->execute($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'INSERT IGNORE INTO footfall_heat_seen (site_id, day, who) VALUES (?, ?, ?)'
+            : 'INSERT INTO footfall_heat_seen (site_id, day, who) VALUES (?, ?, ?) ON CONFLICT (site_id, day, who) DO NOTHING', [...$scope, $who]);
+        return $insert !== false && $insert->rowCount() > 0;
     }
 
     /** One atomic upsert per table. Each key appears once, with at most 30 rows per beacon. */

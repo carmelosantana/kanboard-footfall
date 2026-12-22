@@ -57,8 +57,9 @@ final class HeatTest extends FootfallTestCase
         $queries = $db->getStatementHandler();
         for ($i = 0; $i < 2; $i++) {
             $before = $queries->getNbQueries();
-            $this->container['footfallHeat']->add($this->siteId, self::DAY, '/', 'desktop', $clicks, 7);
-            $this->assertSame(3, $queries->getNbQueries() - $before);
+            $this->container['footfallHeat']->add($this->siteId, self::DAY, '/', 'desktop', $clicks, 7, 'someone');
+            // Three upserts, the reads before them, and one insert per counter that has not met K people yet.
+            $this->assertLessThanOrEqual(10 + 2 * Heat::CLICKS_MAX + 1, $queries->getNbQueries() - $before);
         }
         $this->assertSame(Heat::CLICKS_MAX, $db->table('footfall_heat_el')->eq('clicks', 2)->eq('rage', 2)->count());
         $this->assertSame(Heat::CLICKS_MAX, $db->table('footfall_heat_grid')->eq('clicks', 2)->count());
@@ -100,12 +101,12 @@ final class HeatTest extends FootfallTestCase
         $this->assertSame(0, $db->table('footfall_heat_el')->count() + $db->table('footfall_heat_scroll')->count() + $db->table('footfall_vitals')->count());
     }
 
-    public function testReportsHideElementsClickedFewerThanFiveTimes(): void
+    public function testReportsHideElementsClickedByFewerThanFivePeople(): void
     {
         $this->heatmaps(true);
         $this->hit(['p' => '/']);
         for ($i = 0; $i < 6; $i++) {
-            $this->beacon(['c' => [['button#buy', 'Buy', 1, 1, (int) ($i === 0)]], 'y' => $i < 4 ? 10 : 2]);
+            $this->from('203.0.113.'.$i, ['c' => [['button#buy', 'Buy', 1, 1, (int) ($i === 0)]], 'y' => $i < 4 ? 10 : 2]);
         }
         $this->beacon(['c' => array_fill(0, 4, ['a.rare', 'Rare', 2, 2, 0])]);
         $heat = $this->container['footfallHeat'];
@@ -128,7 +129,7 @@ final class HeatTest extends FootfallTestCase
         $this->hit(['p' => '/']);
         $this->beacon(['c' => [['a', 'Go', 0, 0, 0]], 'y' => 5]);
         $recentDay = (int) gmdate('Ymd', self::NOW + 30 * 86400);
-        $this->container['footfallHeat']->add($this->siteId, $recentDay, '/', 'desktop', [['a', 'Go', 0, 0, 0]], 5);
+        $this->container['footfallHeat']->add($this->siteId, $recentDay, '/', 'desktop', [['a', 'Go', 0, 0, 0]], 5, 'someone');
         $this->container['footfallStats']->maintain(self::NOW + 31 * 86400, time() + 60);
         $db = $this->container['db'];
         $this->assertSame(0, $db->table('footfall_heat_el')->eq('day', self::DAY)->count());
@@ -155,14 +156,94 @@ final class HeatTest extends FootfallTestCase
         $this->assertSame(2, (int) $db->table('footfall_heat_scroll')->eq('site_id', $this->siteId)->eq('band', 8)->findOneColumn('views'));
     }
 
+    public function testOnePersonNeverPassesTheThresholdHoweverOftenTheyClick(): void
+    {
+        $this->heatmaps(true);
+        $this->hit(['p' => '/']);
+        for ($i = 0; $i < 8; $i++) {
+            $this->assertSame('stored', $this->beacon(['c' => [['#alice', 'Alice', 1, 1, 0]], 'y' => 5 + $i % 3]));
+        }
+        $heat = $this->container['footfallHeat'];
+        $this->assertSame([], $heat->elements($this->siteId, '/', self::DAY, self::DAY));
+        $this->assertSame([], $heat->grid($this->siteId, '/', 'desktop', self::DAY, self::DAY));
+        $this->assertSame([], $heat->reach($this->siteId, '/', self::DAY, self::DAY));
+        $this->assertSame([], $heat->pages($this->siteId, self::DAY, self::DAY));
+
+        foreach (range(1, 4) as $n) {
+            $this->from('203.0.113.'.$n, ['c' => [['#alice', 'Alice', 1, 1, 0]], 'y' => 5]);
+        }
+        $this->assertSame(12, $heat->elements($this->siteId, '/', self::DAY, self::DAY)[0]['clicks']);
+        $this->assertSame(12, $heat->grid($this->siteId, '/', 'desktop', self::DAY, self::DAY)[0]['clicks']);
+        $this->assertCount(11, $heat->reach($this->siteId, '/', self::DAY, self::DAY));
+        $this->assertCount(1, $heat->pages($this->siteId, self::DAY, self::DAY));
+    }
+
+    public function testWhoHasBeenCountedIsForgottenTheNextDay(): void
+    {
+        $this->heatmaps(true);
+        $this->hit(['p' => '/']);
+        $this->beacon(['c' => [['a', 'Go', 0, 0, 0]], 'y' => 5]);
+        $seen = $this->container['db']->table('footfall_heat_seen');
+        $this->assertGreaterThan(0, $seen->count());
+        $this->container['footfallIngest']->visitor($this->siteId, self::IP, self::UA, self::NOW + 86400);
+        $this->assertSame(0, $this->container['db']->table('footfall_heat_seen')->count());
+    }
+
+    public function testLabelsAndSelectorsLosePersonalDataOnTheServerToo(): void
+    {
+        $this->heatmaps(true);
+        $this->hit(['p' => '/']);
+        $this->beacon(['c' => [['#account-1234567', 'Mail alice@example.com 0049170123456', 1, 1, 0]]]);
+        $row = $this->container['db']->table('footfall_heat_el')->findOne();
+        $this->assertStringNotContainsString('1234567', $row['selector']);
+        $this->assertSame('Mail #', $row['label']);
+    }
+
+    public function testBeaconsAreLimitedPerSenderWhateverTheUserAgentAndNewCountersPerDay(): void
+    {
+        $this->heatmaps(true);
+        $results = [];
+        foreach (range(1, 100) as $i) {
+            $ua = self::UA.' '.($i % 2);
+            if ($i <= 2) {
+                $this->hit(['p' => '/'], self::IP, $ua);
+            }
+            $results[] = $this->hit(['p' => '/x'.$i, 'x' => 1, 'v' => ['lcp' => 1], 'y' => 1], self::IP, $ua);
+        }
+        $this->assertSame(['stored' => 60, 'rate' => 40], array_count_values($results));
+        $this->assertSame(60, $this->container['db']->table('footfall_vitals')->count());
+
+        $heat = $this->container['footfallHeat'];
+        for ($n = 0; $n < Heat::KEYS_PER_DAY + 60; $n += 30) {
+            $heat->add($this->siteId, self::DAY, '/', 'desktop', array_map(static fn (int $i): array => ['#k'.chr(97 + $i % 26).$n, "L$n-$i", 0, 0, 0], range(1, 30)), null, 'v');
+        }
+        $this->assertSame(Heat::KEYS_PER_DAY, $this->container['db']->table('footfall_heat_el')->count());
+    }
+
+    public function testExcludedPathsAndCountriesKeepNoHeatOrVitals(): void
+    {
+        $this->heatmaps(true);
+        $this->hit(['p' => '/']);
+        $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['heatmaps' => true, 'exclude' => "/admin/*"]));
+        $this->assertSame('exclude', $this->beacon(['v' => ['lcp' => 1], 'y' => 3], '/admin/users'));
+        $this->assertSame(0, $this->container['db']->table('footfall_vitals')->count());
+    }
+
+    /** A page view and a beacon from another visitor. */
+    private function from(string $ip, array $fields): void
+    {
+        $this->hit(['p' => '/'], $ip);
+        $this->assertSame('stored', $this->hit(['p' => '/', 'x' => 1] + $fields, $ip));
+    }
+
     private function heatmaps(bool $on): void
     {
         $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['heatmaps' => $on]));
     }
 
-    private function hit(array $fields): string
+    private function hit(array $fields, string $ip = self::IP, string $ua = self::UA): string
     {
-        return $this->container['footfallIngest']->record(json_encode($fields + ['s' => $this->publicId, 'h' => 'example.com', 'p' => '/']), ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW);
+        return $this->container['footfallIngest']->record(json_encode($fields + ['s' => $this->publicId, 'h' => 'example.com', 'p' => '/']), ['HTTP_USER_AGENT' => $ua], $ip, self::NOW);
     }
 
     private function beacon(array $fields, string $path = '/'): string

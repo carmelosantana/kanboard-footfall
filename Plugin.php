@@ -23,6 +23,7 @@ use Kanboard\Plugin\Footfall\Model\State;
 use Kanboard\Plugin\Footfall\Model\AppIngest;
 use Kanboard\Plugin\Footfall\Model\Goals;
 use Kanboard\Plugin\Footfall\Model\Heat;
+use Kanboard\Plugin\Footfall\Model\Rate;
 use Kanboard\Plugin\Footfall\Model\Replay;
 use Kanboard\Plugin\Footfall\Model\Report;
 use Kanboard\Plugin\Footfall\Model\Umami;
@@ -47,6 +48,7 @@ final class Plugin extends Base
         $this->container['footfallCollector'] = static fn (Container $container): Collector => new Collector($container);
         $this->container['footfallReport'] = static fn (Container $container): Report => new Report($container);
         $this->container['footfallGoals'] = static fn (Container $container): Goals => new Goals($container);
+        $this->container['footfallRate'] = static fn (Container $container): Rate => new Rate($container);
         $this->container['footfallHeat'] = static fn (Container $container): Heat => new Heat($container);
         $this->container['footfallApp'] = static fn (Container $container): AppIngest => new AppIngest($container);
         $this->container['footfallReplay'] = static fn (Container $container): Replay => new Replay($container);

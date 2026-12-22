@@ -48,7 +48,7 @@ final class Replay extends Base
             return [403, ['message' => 'Replay is not available.']];
         }
         $userAgent = $server['HTTP_USER_AGENT'] ?? '';
-        if (($server['HTTP_DNT'] ?? '') === '1' || ($server['HTTP_SEC_GPC'] ?? '') === '1' || !is_string($userAgent) || UserAgent::isBot($userAgent)) {
+        if (!is_string($userAgent) || UserAgent::isBot($userAgent)) {
             return [403, ['message' => 'Replay is not available.']];
         }
         $siteId = (int) $site['id'];
@@ -57,6 +57,9 @@ final class Replay extends Base
             return [403, ['message' => 'Replay needs a counted page view.']];
         }
         $path = str_starts_with($data->p, '/') ? Normalize::path($data->p) : '/';
+        if ($this->footfallIngest->excludes($site, $path, $server, $ip)) {
+            return [403, ['message' => 'Replay is not available.']];
+        }
 
         $token = $data->t ?? null;
         if (is_string($token) && preg_match(self::TOKEN, $token) === 1) {
@@ -123,6 +126,9 @@ final class Replay extends Base
         if ((int) $recording['bytes'] + strlen($piece) > self::RECORDING_BYTES_MAX || $chunks >= self::RECORDING_CHUNKS_MAX) {
             return [413, ['message' => 'The recording is full.']];
         }
+        if ($this->diskLow(strlen($piece))) {
+            return [507, ['message' => 'The server is low on disk space.']];
+        }
         $this->db->table('footfall_chunks')->insert(['recording_id' => (int) $recording['id'], 'seq' => $seq, 'ts' => $now, 'data' => ($more === 1 ? '+' : '.').$piece]);
         $this->db->table('footfall_recordings')->eq('id', $recording['id'])->update([
             'chunks' => $chunks + 1, 'bytes' => (int) $recording['bytes'] + strlen($piece), 'last_at' => $now,
@@ -167,11 +173,12 @@ final class Replay extends Base
         return $this->db->table('footfall_recordings')->eq('site_id', $siteId)->eq('id', $recordingId)->findOne() ?: null;
     }
 
-    /** Every complete, well-formed group of events in order. A group that does not parse is skipped. */
+    /** Every complete, well-formed group of events in order, cleaned. A group that does not parse is skipped. */
     public function events(int $recordingId): array
     {
         $events = [];
         $group = '';
+        $scrub = new ReplayScrub();
         foreach ($this->db->table('footfall_chunks')->eq('recording_id', $recordingId)->asc('seq')->findAllByColumn('data') as $data) {
             $group .= substr($data, 1);
             if ($data[0] === '+') {
@@ -180,7 +187,8 @@ final class Replay extends Base
             $decoded = json_decode($group, true, 64);
             if (is_array($decoded) && array_is_list($decoded)) {
                 foreach ($decoded as $event) {
-                    if (is_array($event)) {
+                    $event = is_array($event) ? $scrub->event($event) : null;
+                    if ($event !== null) {
                         $events[] = $event;
                     }
                 }
@@ -230,6 +238,9 @@ final class Replay extends Base
         if ($this->serverOff() || (int) $site['enabled'] !== 1 || (int) ($site['replay'] ?? 0) !== 1 || $site['kind'] !== 'web') {
             return false;
         }
+        if (($server['HTTP_DNT'] ?? '') === '1' || ($server['HTTP_SEC_GPC'] ?? '') === '1') {
+            return false;
+        }
         $domain = $site['domain'];
         if ($host !== null && $host !== $domain && $host !== 'www.'.$domain) {
             return false;
@@ -257,10 +268,12 @@ final class Replay extends Base
         return $site === null ? [null, null] : [$recording, $site];
     }
 
-    private function diskLow(): bool
+    /** Whether writing this much more would leave less than FREE_MIN. */
+    private function diskLow(int $bytes = 0): bool
     {
-        $free = defined('DATA_DIR') ? @disk_free_space(DATA_DIR) : false;
-        return $free !== false && $free < self::FREE_MIN;
+        $free = isset($this->container['footfallFreeBytes']) ? ($this->container['footfallFreeBytes'])()
+            : (defined('DATA_DIR') ? @disk_free_space(DATA_DIR) : false);
+        return $free !== false && $free - $bytes < self::FREE_MIN;
     }
 
     private static function decode(string $body): ?stdClass

@@ -94,6 +94,24 @@ final class UmamiIngestTest extends FootfallTestCase
         $this->assertSame('/pricing', $vitals[0]['path']);
     }
 
+    public function testPerformanceObeysPrivacySignalsDomainExclusionsAndTheRateLimit(): void
+    {
+        $this->send(['url' => '/pricing']);
+        $perf = ['url' => '/pricing', 'lcp' => 900];
+        foreach ([['HTTP_DNT' => '1'], ['HTTP_SEC_GPC' => '1'], ['HTTP_ORIGIN' => 'https://evil.test']] as $headers) {
+            $this->assertSame(200, $this->send($perf, 'performance', null, $headers)['status']);
+        }
+        $this->send(['hostname' => 'evil.test'] + $perf, 'performance');
+        $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['exclude' => '/pricing']));
+        $this->send($perf, 'performance');
+        $vitals = fn (): int => $this->container['db']->table('footfall_vitals')->count();
+        $this->assertSame(0, $vitals());
+        foreach (range(1, 70) as $i) {
+            $this->send(['url' => '/ok'] + $perf, 'performance');
+        }
+        $this->assertSame(60, $vitals());
+    }
+
     public function testRefusalsUseUmamiShapes(): void
     {
         $this->assertSame(400, $this->umami->handle('POST', '/api/send', [], '{not json', $this->server(), self::IP, self::NOW)['status']);

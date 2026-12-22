@@ -390,3 +390,11 @@ test('stops running closest() once 30 clicks are buffered and bounds label() DOM
     assert.equal(readWholeTextContent, false);
     assert.equal(visitedTail, false);
 });
+
+test('heatmap labels and selectors leave the browser without addresses or long numbers', () => {
+    const { __footfallTest } = loadTracker();
+    const text = (value) => ({ tagName: 'A', childNodes: [{ nodeType: 3, nodeValue: value }] });
+    assert.equal(__footfallTest.label(text('Mail alice@example.com or 0123456')), 'Mail or #');
+    assert.equal(__footfallTest.label({ tagName: 'A', getAttribute: () => 'alice@example.com' }), '');
+    assert.equal(__footfallTest.selector({ id: 'account-12345', tagName: 'A', classList: ['u-99887', 'btn'], parentElement: null }), 'a.btn');
+});

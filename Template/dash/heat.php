@@ -1,7 +1,7 @@
 <?php
 /**
  * Heatmap for one page: where clicks land on a coarse grid, how far down people scroll, and the elements that get
- * clicked. Counters only; cells and elements under five clicks stay hidden.
+ * clicked. Counters only; cells and elements clicked by fewer than five people stay hidden.
  */
 $d = $this->footfallDash;
 $heat = $page['heat'] ?? null;
@@ -36,7 +36,7 @@ ob_start();
 <div class="ff-heat">
     <figure class="ff-heat-map">
         <div class="ff-pagewrap">
-            <div class="ff-page" role="img" aria-label="<?= $d->e(t('Clicks on %s by position, %d cells with at least five clicks', $heat['path'], count($grid))) ?>">
+            <div class="ff-page" role="img" aria-label="<?= $d->e(t('Clicks on %s by position, %d cells clicked by at least five people', $heat['path'], count($grid))) ?>">
                 <svg class="ff-sil" viewBox="0 0 20 <?= $lines ?>" preserveAspectRatio="none" aria-hidden="true">
                     <?php foreach ($grid as $cell): ?>
                         <rect class="c" x="<?= $cell['col'] ?>" y="<?= $cell['line'] ?>" width="1" height="1" style="opacity:<?= round(0.15 + 0.85 * $cell['clicks'] / $most, 2) ?>"/>
@@ -55,7 +55,7 @@ ob_start();
     </figure>
     <div>
         <?php if ($heat['elements'] === []): ?>
-            <p class="ff-none"><?= t('No element has five clicks yet.') ?></p>
+            <p class="ff-none"><?= t('No element has been clicked by five people yet.') ?></p>
         <?php else: ?>
             <table class="ff-t ff-heat-el">
                 <thead><tr><th scope="col"><?= t('Element') ?></th><th scope="col"><?= t('Clicks') ?></th><th scope="col"><?= t('Share') ?></th><th scope="col"><?= t('Rage') ?></th></tr></thead>

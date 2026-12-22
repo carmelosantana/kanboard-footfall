@@ -10,6 +10,8 @@
     const EVENT = '[data-footfall-event],[data-umami-event]';
     const TARGET = 'a,button,input,select,textarea,label,summary,[role=button],[onclick]';
     const NAME = /^[A-Za-z][\w-]{0,40}$/;
+    /** Likely an account, order or phone number. */
+    const LONG_NUMBER = /\d{4,}/;
 
     function collectUrl(src) {
         const marker = src.indexOf('plugins/Footfall/');
@@ -102,10 +104,10 @@
     }
 
     function part(el) {
-        if (el.id && NAME.test(el.id)) {
+        if (el.id && NAME.test(el.id) && !LONG_NUMBER.test(el.id)) {
             return '#' + el.id;
         }
-        const classes = [...(el.classList || [])].filter((c) => NAME.test(c)).slice(0, 2);
+        const classes = [...(el.classList || [])].filter((c) => NAME.test(c) && !LONG_NUMBER.test(c)).slice(0, 2);
         return String(el.tagName).toLowerCase() + classes.map((c) => '.' + c).join('');
     }
 
@@ -126,6 +128,11 @@
         return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (editable != null && editable !== 'false');
     }
 
+    /** Without email addresses and long numbers, as the server also does. */
+    function redact(text) {
+        return text.replace(/[^\s@]+@[^\s@]+/g, '').replace(/\d{4,}/g, '#').replace(/\s+/g, ' ').trim().slice(0, 40);
+    }
+
     /** Visible text of a link or button, never what someone typed. Stops after 40 chars on large containers. */
     function label(el) {
         if (isEditable(el)) {
@@ -133,10 +140,10 @@
         }
         const aria = el.getAttribute?.('aria-label');
         if (aria) {
-            return aria.replace(/\s+/g, ' ').trim().slice(0, 40);
+            return redact(aria);
         }
         if (!el.childNodes) {
-            return (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+            return redact(el.textContent || '');
         }
         let out = '';
         const stack = [...el.childNodes].reverse();
@@ -153,7 +160,7 @@
                 }
             }
         }
-        return out.replace(/\s+/g, ' ').trim().slice(0, 40);
+        return redact(out);
     }
 
     const PIECE = 16000;
@@ -443,7 +450,9 @@
                 keepalive: keepalive === true,
                 body: JSON.stringify(body),
             }).then(async (reply) => ({ status: reply.status, body: reply.status === 200 || reply.status === 201 ? await reply.json() : null })),
-            load: () => loadScript(base + 'plugins/Footfall/Assets/vendor/rrweb/record.min.js', 'rrwebRecord').then((lib) => lib?.record || null),
+            // The recorder starts only through Footfall's wrapper, which cleans each event; without it nothing records.
+            load: () => loadScript(base + 'plugins/Footfall/Assets/vendor/rrweb/record.min.js', 'rrwebRecord')
+                .then((lib) => (lib ? loadScript(base + 'plugins/Footfall/Assets/js/footfall-recorder.js', 'footfallRecord') : null)),
             every: (fn, ms) => setInterval(fn, ms),
             clear: (id) => clearInterval(id),
         });

@@ -146,7 +146,8 @@ final class Umami extends Base
             } elseif ($type === 'performance') {
                 $url = Normalize::url(is_string($payload['url'] ?? null) ? $payload['url'] : '');
                 $metrics = array_intersect_key($payload, Ingest::VITALS);
-                $this->footfallIngest->storeVitals($site, $url['path'], $metrics, $ip, $userAgent, $now);
+                $host = is_string($payload['hostname'] ?? null) ? $payload['hostname'] : '';
+                $this->footfallIngest->storeVitals($site, $host, $url['path'], $metrics, $server, $ip, $now);
             }
             // identify, salt, error and any later type are accepted and discarded: no identity, by design.
         } catch (Throwable) {

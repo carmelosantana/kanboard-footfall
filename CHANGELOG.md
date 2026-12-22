@@ -16,9 +16,9 @@
 - **Analytics** on the Kanboard dashboard shows every site you can open, across projects, with a site picker.
 - Read-only share links per site, and a weekly email to project managers, both off by default.
 - Heatmaps per site, off by default: clicks per element and scroll depth, kept as counters only, shown from five
-  visitors, and drawn over the live page from a signed 30-minute link.
+  different people, and drawn over the live page from a signed 30-minute link.
 - Session replay per site, off by default: records only after the site calls `footfall.replay.start()` on consent,
-  masks all text and inputs, and plays back to project managers in a sandboxed player with a view log. Vendors
+  masks all text and inputs, strips query strings from addresses, and plays back to project managers in a sandboxed player with a view log. Vendors
   rrweb 2.4.1 (MIT). Recordings are deleted after 30 days; an administrator switch turns it off everywhere.
 - App analytics: app sites with a public key, a batch endpoint and MIT SDKs for JavaScript (React Native, Electron,
   Tauri), Swift, Kotlin and Dart that keep nothing on the device.

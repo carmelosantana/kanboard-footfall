@@ -53,7 +53,7 @@ final class SchemaV2Test extends TestCase
         ], array_map(static fn (array $r): array => ['dim' => $r['dim'], 'label' => $r['label'], 'visits' => (int) $r['visits']], $daily));
 
         foreach (['footfall_hourly', 'footfall_props', 'footfall_vitals', 'footfall_heat_el', 'footfall_heat_grid',
-            'footfall_heat_scroll', 'footfall_recordings', 'footfall_chunks', 'footfall_replay_views', 'footfall_keys',
+            'footfall_heat_scroll', 'footfall_heat_seen', 'footfall_rate', 'footfall_recordings', 'footfall_chunks', 'footfall_replay_views', 'footfall_keys',
             'footfall_goals', 'footfall_funnels', 'footfall_notes'] as $table) {
             $this->assertSame(0, (int) $pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn(), $table);
         }

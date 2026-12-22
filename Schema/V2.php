@@ -125,6 +125,7 @@ function migrate_v2(PDO $pdo, array $t): void
             label VARCHAR(40)$bin NOT NULL,
             clicks INTEGER NOT NULL,
             rage INTEGER NOT NULL,
+            people INTEGER NOT NULL,
             PRIMARY KEY (site_id, day, hkey),
             {$fk('site_id', 'footfall_sites')}
         )",
@@ -137,6 +138,7 @@ function migrate_v2(PDO $pdo, array $t): void
             col INTEGER NOT NULL,
             line INTEGER NOT NULL,
             clicks INTEGER NOT NULL,
+            people INTEGER NOT NULL,
             PRIMARY KEY (site_id, day, hkey),
             {$fk('site_id', 'footfall_sites')}
         )",
@@ -148,7 +150,23 @@ function migrate_v2(PDO $pdo, array $t): void
             device VARCHAR(8) NOT NULL,
             band INTEGER NOT NULL,
             views INTEGER NOT NULL,
+            people INTEGER NOT NULL,
             PRIMARY KEY (site_id, day, hkey),
+            {$fk('site_id', 'footfall_sites')}
+        )",
+        "footfall_heat_seen (
+            site_id INTEGER NOT NULL,
+            day INTEGER NOT NULL,
+            who CHAR(16) NOT NULL,
+            PRIMARY KEY (site_id, day, who),
+            {$fk('site_id', 'footfall_sites')}
+        )",
+        "footfall_rate (
+            site_id INTEGER NOT NULL,
+            minute INTEGER NOT NULL,
+            rkey CHAR(16) NOT NULL,
+            hits INTEGER NOT NULL,
+            PRIMARY KEY (site_id, minute, rkey),
             {$fk('site_id', 'footfall_sites')}
         )",
         "footfall_recordings (

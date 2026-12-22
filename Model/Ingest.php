@@ -133,14 +133,15 @@ class Ingest extends Base
             return $this->drop($siteId, $day, 'exclude');
         }
 
-        $siteHits = $this->memo === null ? $this->siteHitsLastMinute($siteId, $now)
-            : ($this->memo['site'][$siteId] ??= $this->siteHitsLastMinute($siteId, $now));
+        // App events are budgeted by AppIngest when they arrive, because they carry their own time.
+        $siteHits = $app ? 0 : ($this->memo === null ? $this->siteHitsLastMinute($siteId, $now)
+            : ($this->memo['site'][$siteId] ??= $this->siteHitsLastMinute($siteId, $now)));
         if ($siteHits >= Limits::SITE_PER_MINUTE) {
             return $this->drop($siteId, $day, 'rate');
         }
         $visitor = $this->visitor($siteId, $ip, $userAgent, $now);
         [$recent, $visit] = $this->visitorWindow($siteId, $visitor, $now);
-        if ($recent >= Limits::VISITOR_PER_MINUTE) {
+        if (!$app && $recent >= Limits::VISITOR_PER_MINUTE) {
             return $this->drop($siteId, $day, 'rate');
         }
         // An app event may carry its own time, already clamped to the last hour.
@@ -192,7 +193,7 @@ class Ingest extends Base
             throw new RuntimeException('Footfall could not store the hit.');
         }
         if ($this->memo !== null) {
-            $this->memo['site'][$siteId]++;
+            $this->memo['site'][$siteId] = $siteHits + 1;
             $this->memo['visitor'][$siteId.':'.$visitor] = [$recent + 1, $visit];
         }
         if ($event && ($hit['props'] ?? []) !== []) {
@@ -203,28 +204,30 @@ class Ingest extends Base
     }
 
     /** Web vitals from a page this visitor viewed in the last 30 minutes, one row per known metric. */
-    public function storeVitals(array $site, string $path, array $metrics, string $ip, string $userAgent, int $now): string
+    public function storeVitals(array $site, string $host, string $path, array $metrics, array $server, string $ip, int $now): string
     {
         $siteId = (int) $site['id'];
         $path = str_starts_with($path, '/') ? Normalize::path($path) : '';
-        if ((int) $site['enabled'] !== 1 || $path === '' || UserAgent::isBot($userAgent)) {
-            return 'site';
-        }
-        $visitor = $this->visitor($siteId, $ip, $userAgent, $now);
-        if (!$this->hasVisit($siteId, $visitor, $now)) {
+        $vitals = self::vitals($metrics);
+        if ($path === '' || $vitals === []) {
             return 'body';
         }
-        return $this->insertVitals($siteId, $path, self::vitals($metrics), $now) > 0 ? 'stored' : 'body';
+        $refused = $this->refused($site, $host, $path, $server, $ip, $now);
+        if ($refused !== null) {
+            return $refused;
+        }
+        $this->insertVitals($siteId, $path, $vitals, $now);
+        return 'stored';
     }
 
     /**
-     * The tracker's page-leave beacon: web vitals, clicks and scroll depth for a page this visitor viewed in the
-     * last 30 minutes. It is not a page view and is not counted against the hit rate. Any malformed part refuses it.
+     * Why something other than a hit (a beacon, Umami's performance report) is not kept, or null. The same rules as
+     * store(), plus a view from this visitor in the last 30 minutes and a budget per site and per address.
      */
-    private function beacon(array $site, stdClass $hit, array $server, string $ip, int $now): string
+    private function refused(array $site, string $host, string $path, array $server, string $ip, int $now): ?string
     {
         $siteId = (int) $site['id'];
-        $host = strtolower($hit->h);
+        $host = strtolower($host);
         if ((int) $site['enabled'] !== 1 || ($host !== $site['domain'] && $host !== 'www.'.$site['domain'])
             || (array_key_exists('HTTP_ORIGIN', $server) && !$this->matchesOrigin($server['HTTP_ORIGIN'], $host))) {
             return 'site';
@@ -233,6 +236,36 @@ class Ingest extends Base
         if (($server['HTTP_DNT'] ?? '') === '1' || ($server['HTTP_SEC_GPC'] ?? '') === '1' || !is_string($userAgent) || UserAgent::isBot($userAgent)) {
             return 'dnt';
         }
+        if ($this->excludes($site, $path, $server, $ip)) {
+            return 'exclude';
+        }
+        if (!$this->hasVisit($siteId, $this->visitor($siteId, $ip, $userAgent, $now), $now)) {
+            return 'body';
+        }
+        return $this->footfallRate->take($siteId, 'beacon', $this->sender($siteId, $ip, $now), $now, 1, Limits::BEACONS_PER_MINUTE) === 1
+            && $this->footfallRate->take($siteId, 'beacon', '', $now, 1, Limits::SITE_PER_MINUTE) === 1 ? null : 'rate';
+    }
+
+    /** Whether the owner asked to ignore this path or the visitor's country. */
+    public function excludes(array $site, string $path, array $server, string $ip): bool
+    {
+        $rules = Normalize::excludeRules((string) ($site['exclude'] ?? ''));
+        return $rules !== [] && (Normalize::excluded($path, $rules) || Normalize::excludedCountry($this->footfallLookup->country($ip, $server), $rules));
+    }
+
+    /** Who a budget belongs to: the address alone, so changing the user agent does not start a new one. */
+    public function sender(int $siteId, string $ip, int $now): string
+    {
+        return $this->visitor($siteId, $ip, "\0sender", $now);
+    }
+
+    /**
+     * The tracker's page-leave beacon: web vitals, clicks and scroll depth for a page this visitor viewed in the
+     * last 30 minutes. It is not a page view and has its own rate budget. Any malformed part refuses it.
+     */
+    private function beacon(array $site, stdClass $hit, array $server, string $ip, int $now): string
+    {
+        $siteId = (int) $site['id'];
         $path = str_starts_with($hit->p, '/') ? Normalize::path($hit->p) : '';
         $vitals = property_exists($hit, 'v') ? ($hit->v instanceof stdClass ? self::vitals((array) $hit->v) : null) : [];
         $clicks = property_exists($hit, 'c') ? Heat::clicks($hit->c) : [];
@@ -245,9 +278,11 @@ class Ingest extends Base
         if ($vitals === [] && !$heat) {
             return 'body';
         }
-        if (!$this->hasVisit($siteId, $this->visitor($siteId, $ip, $userAgent, $now), $now)) {
-            return 'body';
+        $refused = $this->refused($site, $hit->h, $path, $server, $ip, $now);
+        if ($refused !== null) {
+            return $refused;
         }
+        $userAgent = $server['HTTP_USER_AGENT'] ?? '';
         $pdo = $this->db->getConnection();
         $ownTx = !$pdo->inTransaction();
         if ($ownTx) {
@@ -256,7 +291,8 @@ class Ingest extends Base
         try {
             $this->insertVitals($siteId, $path, $vitals, $now);
             if ($heat) {
-                $this->footfallHeat->add($siteId, (int) gmdate('Ymd', $now), $path, UserAgent::device($userAgent), $clicks, $band);
+                $this->footfallHeat->add($siteId, (int) gmdate('Ymd', $now), $path, UserAgent::device($userAgent), $clicks, $band,
+                    $this->visitor($siteId, $ip, $userAgent, $now));
             }
             if ($ownTx) {
                 $pdo->commit();
@@ -327,6 +363,7 @@ class Ingest extends Base
         if ($stmt->execute([$day, $salt]) && $stmt->rowCount() > 0) {
             // Housekeeping may not be scheduled, so the first hit of a day ends the days before it.
             $this->db->table('footfall_salts')->lt('day', $day)->remove();
+            $this->db->table('footfall_heat_seen')->lt('day', $day)->remove();
             return $salt;
         }
         // A concurrent insert may have set the salt for this day.

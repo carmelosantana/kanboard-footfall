@@ -246,7 +246,7 @@
         const note = document.createElement('p');
         note.className = 'note';
         note.textContent = (found < items.length ? (items.length - found) + ' of these are not on the page as it looks now. ' : '')
-            + 'Elements with fewer than five clicks are not shown. Press Esc to close.';
+            + 'Elements clicked by fewer than five people are not shown. Press Esc to close.';
         panel.append(opts, list, note);
         window.addEventListener('scroll', schedule, true);
         window.addEventListener('resize', schedule);

@@ -81,7 +81,7 @@ $views = ['brief' => t('Brief'), 'acquisition' => t('Acquisition'), 'content' =>
     <?php endif ?>
 
     <?php if (!$hasData): ?>
-        <?= $this->render('Footfall:dash/empty', ['site' => $site, 'arrival' => $arrival]) ?>
+        <?= $this->render('Footfall:dash/empty', ['site' => $site, 'arrival' => $arrival, 'shared' => $shared ?? false]) ?>
     <?php else: ?>
         <?php if (!$page['app']): ?>
             <nav class="ff-chapters" id="ff-chapters" aria-label="<?= t('Analytics sections') ?>">

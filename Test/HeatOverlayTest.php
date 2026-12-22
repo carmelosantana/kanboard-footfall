@@ -26,10 +26,10 @@ final class HeatOverlayTest extends FootfallTestCase
             if ($i === 0) {
                 $clicks[] = ['a.rare', 'Rare', 1, 1, 0];
             }
-            $heat->add($this->siteId, self::DAY, '/pricing', 'desktop', $clicks, 8);
+            $heat->add($this->siteId, self::DAY, '/pricing', 'desktop', $clicks, 8, 'v'.$i);
         }
         for ($i = 0; $i < 3; $i++) {
-            $heat->add($this->siteId, self::DAY, '/pricing', 'desktop', [], 2);
+            $heat->add($this->siteId, self::DAY, '/pricing', 'desktop', [], 2, 'w'.$i);
         }
     }
 
@@ -72,7 +72,7 @@ final class HeatOverlayTest extends FootfallTestCase
         $this->pageView($this->siteId, $now - 60);
         $heat = $this->container['footfallHeat'];
         for ($i = 0; $i < 5; $i++) {
-            $heat->add($this->siteId, (int) gmdate('Ymd', $now), '/today', 'desktop', [['button#go', 'Go', 2, 2, 0]], 5);
+            $heat->add($this->siteId, (int) gmdate('Ymd', $now), '/today', 'desktop', [['button#go', 'Go', 2, 2, 0]], 5, 'v'.$i);
         }
         $html = '';
         $response = $this->createMock(Response::class);

@@ -47,6 +47,12 @@ final class AppIngest extends Base
 
         $results = $this->footfallIngest->batched(function () use ($events, $base, $site, $server, $ip, $now): array {
             $results = [];
+            $fits = $this->budget((int) $site['id'], $base['ua'], $ip, count($events), $now);
+            $late = count($events) - $fits;
+            for ($i = 0; $i < $late; $i++) {
+                $results[] = $this->footfallIngest->drop((int) $site['id'], (int) gmdate('Ymd', $now), 'rate');
+            }
+            $events = array_slice($events, 0, $fits);
             foreach ($events as $event) {
                 $hit = self::hit($event, $now);
                 try {
@@ -63,6 +69,15 @@ final class AppIngest extends Base
             return [429, ['message' => 'Too many events. Retry later.']];
         }
         return [202, ['accepted' => $accepted, 'rejected' => count($results) - $accepted]];
+    }
+
+    /** How many of a batch fit the budgets of the site, the address and the device, counted by arrival. */
+    private function budget(int $siteId, string $userAgent, string $ip, int $n, int $now): int
+    {
+        $ingest = $this->footfallIngest;
+        $n = $this->footfallRate->take($siteId, 'device', $ingest->visitor($siteId, $ip, $userAgent, $now), $now, $n, Limits::VISITOR_PER_MINUTE);
+        $n = $n === 0 ? 0 : $this->footfallRate->take($siteId, 'sender', $ingest->sender($siteId, $ip, $now), $now, $n, Limits::SENDER_PER_MINUTE);
+        return $n === 0 ? 0 : $this->footfallRate->take($siteId, 'app', '', $now, $n, Limits::SITE_PER_MINUTE);
     }
 
     /** One screen or event as Ingest::store() takes it, or null when it is malformed. */

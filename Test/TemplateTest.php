@@ -64,7 +64,7 @@ final class TemplateTest extends FootfallTestCase
         $e = $this->container['helper']->text->e(...);
         $this->assertTrue($this->sites->updateOptions($project, $site, ['heatmaps' => 1]));
         for ($i = 0; $i < 5; $i++) {
-            $this->container['footfallHeat']->add($site, $day, $path, 'desktop', [[$source, $event, 1, 1, 0]], 5);
+            $this->container['footfallHeat']->add($site, $day, $path, 'desktop', [[$source, $event, 1, 1, 0], ['a.x', $event, 1, 1, 0]], 5, 'v'.$i);
         }
         $all = '';
         foreach (['brief', 'acquisition', 'content', 'audience', 'outcomes', 'experience'] as $view) {
