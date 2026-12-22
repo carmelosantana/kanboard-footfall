@@ -157,6 +157,11 @@ final class Replay extends Base
             ->desc('started_at')->limit(max(1, $limit))->findAll();
     }
 
+    public function total(int $siteId): int
+    {
+        return $this->db->table('footfall_recordings')->eq('site_id', $siteId)->gt('chunks', 0)->count();
+    }
+
     public function find(int $siteId, int $recordingId): ?array
     {
         return $this->db->table('footfall_recordings')->eq('site_id', $siteId)->eq('id', $recordingId)->findOne() ?: null;

@@ -146,6 +146,9 @@ final class ReplayTest extends FootfallTestCase
         $this->assertStringNotContainsString('data-replay', $tag());
         $this->replay(true);
         $this->assertStringContainsString(' data-replay ', $tag());
+        $setup = $this->container['template']->render('Footfall:analytics/setup', ['site' => $this->sites->find($this->projectId, $this->siteId)]);
+        $this->assertStringContainsString('footfall.replay.start()', $setup, 'The setup says how to start replay after consent.');
+        $this->assertStringContainsString('footfall.replay.stop()', $setup);
         $this->container['configModel']->save(['footfall_replay_off' => '1']);
         $this->container['memoryCache']->flush();
         $this->assertStringNotContainsString('data-replay', $tag());

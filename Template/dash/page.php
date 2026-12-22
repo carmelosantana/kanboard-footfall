@@ -102,7 +102,7 @@ $views = ['brief' => t('Brief'), 'acquisition' => t('Acquisition'), 'content' =>
             </div>
         <?php endif ?>
         <section class="ff-view" aria-label="<?= $page['app'] ? t('App overview') : $views[$s['view']] ?>">
-            <?= $this->render('Footfall:dash/'.($page['app'] ? 'app' : $s['view']), ['page' => $page, 'site' => $site]) ?>
+            <?= $this->render('Footfall:dash/'.($page['app'] ? 'app' : $s['view']), ['page' => $page, 'site' => $site, 'canManage' => $canManage ?? false, 'siteRoute' => $siteRoute ?? [], 'shared' => $shared ?? false]) ?>
         </section>
         <details class="ff-notes">
             <summary><?= t('How these numbers are counted') ?></summary>

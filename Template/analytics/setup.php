@@ -26,5 +26,8 @@
     </div>
     <p><?= t('Paste the tag before') ?> <code>&lt;/head&gt;</code> <?= t('on') ?> <strong><?= $this->footfall->text($site['domain']) ?></strong>.</p>
     <p><?= t('Track named events with') ?> <code>footfall('signup', { plan: 'pro' })</code> <?= t('or add') ?> <code>data-footfall-event="signup"</code> <?= t('to a link or button.') ?></p>
+    <?php if ((int) ($site['replay'] ?? 0) === 1): ?>
+        <p><?= t('Session replay records only after your consent banner asks for it. Call') ?> <code>footfall.replay.start()</code> <?= t('when the visitor agrees, and') ?> <code>footfall.replay.stop()</code> <?= t('if they withdraw: that also deletes what was recorded.') ?></p>
+    <?php endif ?>
     <p><?= t('Switching from Umami? The same tag also reads') ?> <code>data-website-id</code>, <code>data-umami-event</code> <?= t('and') ?> <code>umami.track()</code>. <?= t('Umami\'s own script works too: point it at') ?> <code><?= $this->footfall->text($base.'/footfall/api/send') ?></code>.</p>
 <?php endif ?>

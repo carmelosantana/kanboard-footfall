@@ -86,6 +86,7 @@ final class Plugin extends Base
         $this->applicationAccessMap->add('FootfallGeoController', '*', Role::APP_ADMIN);
         $this->projectAccessMap->add('FootfallController', '*', Role::PROJECT_VIEWER);
         $this->projectAccessMap->add('FootfallSiteController', '*', Role::PROJECT_MANAGER);
+        $this->projectAccessMap->add('FootfallReplayController', '*', Role::PROJECT_MANAGER);
         $this->helper->register('footfall', FootfallHelper::class);
         $this->helper->register('footfallDash', DashHelper::class);
         $this->hook->on('template:config:sidebar', ['template' => 'Footfall:geo/sidebar']);
