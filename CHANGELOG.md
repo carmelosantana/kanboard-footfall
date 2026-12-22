@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.1.0 — 2026-12-22
+
+- Umami compatibility: Footfall answers Umami's `/api/send` and `/api/batch`, so Umami's own tracker works against
+  it, and the Footfall tag reads `data-website-id`, `data-umami-event` and `umami.track()`. What arrives is cut down
+  to what Footfall keeps; `identify` and client-sent IP addresses, user agents and timestamps are discarded.
+- An Umami-compatible read API (`/api/websites`, `/stats`, `/pageviews`, `/metrics`, `/active`, `/realtime` and
+  more) with per-user API keys, stored hashed, or a site's share token.
+- Visits: a 30-minute visit within the day, with bounces, time per visit, entry and exit pages and views per visit.
+- New dimensions: operating system, screen band, language, hostname, channel (with an AI bucket), the five `utm_*`
+  values, tags and, if turned on, page titles. Event properties, revenue and web vitals.
+- A rebuilt Analytics page: a Brief that leads with what changed, then chapters; custom ranges; comparison with the
+  previous period or last year; click-to-filter kept in the address; goals, funnels, notes, a day-by-hour grid, a
+  live view and CSV downloads.
+- **Analytics** on the Kanboard dashboard shows every site you can open, across projects, with a site picker.
+- Read-only share links per site, and a weekly email to project managers, both off by default.
+- Heatmaps per site, off by default: clicks per element and scroll depth, kept as counters only, shown from five
+  different people, and drawn over the live page from a signed 30-minute link.
+- Session replay per site, off by default: records only after the site calls `footfall.replay.start()` on consent,
+  masks all text and inputs, strips query strings from addresses, and plays back to project managers in a sandboxed player with a view log. Vendors
+  rrweb 2.4.1 (MIT). Recordings are deleted after 30 days; an administrator switch turns it off everywhere.
+- App analytics: app sites with a public key, a batch endpoint and MIT SDKs for JavaScript (React Native, Electron,
+  Tauri), Swift, Kotlin and Dart that keep nothing on the device.
+- Ignore chosen paths or countries per site.
+- The MCP tool `footfall_stats` can compare periods and filter.
+- Faster ingest and heatmap writes: one transaction and far fewer queries per batch.
+- Faster reads: rolled days are never re-read from raw hits, a filtered window is read once per page, the
+  all-sites page reads every site together, and top lists over JSON-RPC and MCP read all days at once.
+- The rail and realtime views work on PostgreSQL.
+
 ## 1.0.0 — 2026-12-19
 
 - Per-project website analytics from one script tag: visitors, page views, bounce rate and visit time, with

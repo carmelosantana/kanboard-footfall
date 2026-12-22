@@ -23,6 +23,25 @@ final class UserAgent
         return preg_match('/mobile|iphone|ipod|android|windows phone/i', $ua) ? 'phone' : 'desktop';
     }
 
+    public static function os(string $ua): string
+    {
+        foreach ([
+            'iPadOS' => '~\bipad\b~i',
+            'iOS' => '~\b(?:iphone|ipod)\b~i',
+            'Android' => '~\bandroid\b~i',
+            'ChromeOS' => '~\bcros\b~i',
+            'Windows' => '~\bwindows\b~i',
+            'macOS' => '~\bmac os x\b|\bmacintosh\b~i',
+            'Linux' => '~\blinux\b~i',
+        ] as $os => $pattern) {
+            if (preg_match($pattern, $ua)) {
+                return $os;
+            }
+        }
+
+        return 'Other';
+    }
+
     public static function browser(string $ua): string
     {
         foreach ([

@@ -43,25 +43,37 @@ final class IngestTest extends FootfallTestCase
         $this->assertSame(self::NOW, (int) $row['ts']);
     }
 
+    public function testTheWebsiteIdOfAnUmamiTagNamesTheSiteToo(): void
+    {
+        $uuid = $this->sites->find($this->projectId, $this->siteId)['uuid'];
+        $body = json_encode(['s' => $uuid, 'h' => 'example.com', 'p' => '/', 'k' => 1, 'l' => 'de-AT', 'w' => 1440, 'u' => ['medium' => 'cpc']]);
+        $this->assertSame('stored', $this->ingest->record($body, ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW));
+        $row = $this->events()[0];
+        $this->assertSame([$this->siteId, 'de', 'cpc'], [(int) $row['site_id'], $row['lang'], $row['utm_medium']]);
+        $this->assertSame('Paid other', $row['channel'], 'A click id with a cpc medium counts as paid.');
+    }
+
     public function testSourcesAndPaths(): void
     {
         $path = '/'.str_repeat('界', 100);
         foreach ([
-            [['q' => 'news-letter', 'r' => 'news.example'], '/pricing', 'utm:news-letter'],
-            [['q' => 'a b', 'r' => 'News.Example'], '/pricing', 'news.example'],
-            [['q' => "news\n"], '/pricing', ''],
+            [['q' => 'news-letter', 'r' => 'news.example'], '/pricing', 'news.example', 'news-letter'],
+            [['q' => 'a b', 'r' => 'News.Example'], '/pricing', 'news.example', 'a b'],
+            [['q' => "news\n"], '/pricing', '', 'news'],
             [['r' => 'WWW.Example.Com'], '/pricing', ''],
-            [['r' => 'https://news.example/path'], '/pricing', ''],
-            [['r' => 'www.news.example'], '/pricing', 'www.news.example'],
+            [['r' => 'https://news.example/path'], '/pricing', 'news.example'],
+            [['r' => 'www.news.example'], '/pricing', 'news.example'],
             [['p' => "/a\n\tb\u{0085}c#top?x=1"], '/abc', ''],
             [['p' => '/article   ?q=1'], '/article', ''],
             [['p' => '/'.str_repeat('x', 253).' tail'], '/'.str_repeat('x', 253), ''],
             [['p' => $path], '/'.str_repeat('界', 84), ''],
-        ] as [$fields, $expectedPath, $expectedSource]) {
+        ] as $case) {
+            [$fields, $expectedPath, $expectedSource] = $case;
             $this->assertSame('stored', $this->record($fields));
             $row = array_slice($this->events(), -1)[0];
             $this->assertSame($expectedPath, $row['path']);
             $this->assertSame($expectedSource, $row['source']);
+            $this->assertSame($case[3] ?? '', $row['utm_source']);
             $this->assertLessThanOrEqual(255, strlen($row['path']));
             $this->assertTrue(mb_check_encoding($row['path'], 'UTF-8'));
         }
@@ -84,7 +96,7 @@ final class IngestTest extends FootfallTestCase
     public function testRejectsInvalidBodiesAndFields(): void
     {
         foreach ([
-            str_repeat(' ', 2049),
+            str_repeat(' ', 8193),
             '['.$this->body().']',
             '{"s":["x"]}',
             '{"h":"example.com","p":"/"}',
@@ -103,19 +115,20 @@ final class IngestTest extends FootfallTestCase
         $this->assertSame(0, $this->container['db']->table('footfall_drops')->count());
 
         $this->assertSame('body', $this->record(['p' => 'javascript:alert(1)']));
-        $this->assertSame('body', $this->record(['n' => 'sign up!']));
         $this->assertSame('body', $this->record(['n' => '']));
-        $this->assertSame('body', $this->record(['n' => 'signup ']));
-        $this->assertSame('body', $this->record(['n' => str_repeat('a', 65)]));
-        $this->assertSame(5, $this->drops('body', $this->siteId));
+        $this->assertSame('body', $this->record(['n' => '!!!']));
+        // A malformed body is refused before the site is looked up, so it is not tallied.
+        $this->assertSame('body', $this->record(['d' => ['a', 'list']]));
+        $this->assertSame(3, $this->drops('body', $this->siteId));
         $this->assertSame([], $this->events());
 
-        $this->assertSame('stored', $this->record(['n' => 'signup']));
-        $row = $this->events()[0];
-        $this->assertSame(1, (int) $row['kind']);
-        $this->assertSame('signup', $row['name']);
-        $this->assertSame('stored', $this->record(['n' => 'a']));
-        $this->assertSame('stored', $this->record(['n' => 'a'.str_repeat(' ', 62).'Z']));
+        // A name outside the charset is cleaned rather than losing the whole hit.
+        foreach (['signup' => 'signup', 'sign up!' => 'sign up', 'signup ' => 'signup', str_repeat('a', 65) => str_repeat('a', 64)] as $sent => $stored) {
+            $this->assertSame('stored', $this->record(['n' => (string) $sent]));
+            $row = array_slice($this->events(), -1)[0];
+            $this->assertSame(1, (int) $row['kind']);
+            $this->assertSame($stored, $row['name']);
+        }
     }
 
     public function testDropsUnknownAndDisabledSitesBeforeCheckingDomain(): void
@@ -217,6 +230,152 @@ final class IngestTest extends FootfallTestCase
             $this->assertSame('stored', $this->record([], $headers));
         }
         $this->assertSame(['', 'DE', '', '', '', '', 'FR'], array_column($this->events(), 'country'));
+    }
+
+    public function testStoresTheNewDimensionsAndCampaigns(): void
+    {
+        $ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 Version/18.2 Mobile/15E148 Safari/604.1';
+        $this->assertSame('stored', $this->record([
+            'h' => 'www.example.com',
+            'r' => 'chatgpt.com',
+            'u' => ['source' => 'newsletter', 'medium' => 'email', 'campaign' => 'w26', 'content' => 'hero', 'term' => 'x', 'junk' => 'y'],
+            'k' => 1,
+            'l' => 'de-AT',
+            'w' => 390,
+            't' => 'variant-a',
+            'i' => 'Pricing – Shop',
+        ], ['HTTP_USER_AGENT' => $ua]));
+        $row = $this->events()[0];
+        $this->assertSame('chatgpt.com', $row['source']);
+        $this->assertSame(['newsletter', 'email', 'w26', 'hero', 'x'], [$row['utm_source'], $row['utm_medium'], $row['utm_campaign'], $row['utm_content'], $row['utm_term']]);
+        $this->assertSame('Paid other', $row['channel']);
+        $this->assertSame('de', $row['lang']);
+        $this->assertSame('<768', $row['screen']);
+        $this->assertSame('iOS', $row['os']);
+        $this->assertSame('phone', $row['device']);
+        $this->assertSame('variant-a', $row['tag']);
+        $this->assertSame('www.example.com', $row['hostname']);
+        $this->assertSame('', $row['title'], 'Titles are kept only when the site turns them on.');
+
+        $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['titles' => 1]));
+        $this->assertSame('stored', $this->record(['i' => "Pricing\u{0007} – Shop", 'r' => 'google.com']));
+        $row = array_slice($this->events(), -1)[0];
+        $this->assertSame('Pricing – Shop', $row['title']);
+        $this->assertSame('Organic search', $row['channel']);
+    }
+
+    public function testVisitsEndAfterThirtyQuietMinutes(): void
+    {
+        $this->assertSame('stored', $this->record());
+        $this->assertSame('stored', $this->record([], [], self::IP, self::NOW + 1799));
+        $this->assertSame('stored', $this->record([], [], self::IP, self::NOW + 1799 + 1801));
+        $this->assertSame('stored', $this->record([], [], '198.51.100.43', self::NOW + 10));
+        $visits = array_column($this->events(), 'visit');
+        $this->assertMatchesRegularExpression('/\A[0-9a-f]{16}\z/', $visits[0]);
+        $this->assertSame($visits[0], $visits[1]);
+        $this->assertNotSame($visits[1], $visits[2]);
+        $this->assertNotSame($visits[0], $visits[3]);
+    }
+
+    public function testEventPropertiesAreStoredWithTheirEvent(): void
+    {
+        $this->assertSame('stored', $this->record(['n' => 'checkout', 'd' => ['revenue' => 19.99, 'currency' => 'USD', 'plan' => ['tier' => 'pro']]]));
+        $event = $this->events()[0];
+        $props = $this->container['db']->table('footfall_props')->eq('event_id', $event['id'])->asc('pkey')->findAll();
+        $this->assertSame(['currency', 'plan.tier', 'revenue'], array_column($props, 'pkey'));
+        $this->assertSame('19.99', $props[2]['pvalue']);
+        $this->assertEqualsWithDelta(19.99, (float) $props[2]['pnum'], 0.0001);
+
+        $this->assertSame('stored', $this->record(['d' => ['ignored' => 'on a page view']]));
+        $this->assertSame(3, $this->container['db']->table('footfall_props')->count());
+    }
+
+    public function testExcludedPathsAreDroppedAndTallied(): void
+    {
+        $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['exclude' => "/checkin/*\n/admin"]));
+        $this->assertSame('exclude', $this->record(['p' => '/checkin/token-123']));
+        $this->assertSame('exclude', $this->record(['p' => '/admin/users']));
+        $this->assertSame('stored', $this->record(['p' => '/checkin']));
+        $this->assertSame(2, $this->drops('exclude', $this->siteId));
+    }
+
+    public function testHitsFromExcludedCountriesAreDroppedAndTallied(): void
+    {
+        $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['exclude' => "/admin\nde\nGermany\nNL"]));
+        $this->assertSame("/admin\nDE\nNL", $this->sites->find($this->projectId, $this->siteId)['exclude'], 'Codes are kept upper-case; names are dropped.');
+        $this->container['footfallState']->set('geo_active', 'header');
+        $this->assertSame('exclude', $this->record([], ['HTTP_CF_IPCOUNTRY' => 'DE']));
+        $this->assertSame('exclude', $this->record([], ['HTTP_CF_IPCOUNTRY' => 'nl']));
+        $this->assertSame('stored', $this->record([], ['HTTP_CF_IPCOUNTRY' => 'FR']));
+        $this->assertSame('stored', $this->record([]), 'An unknown country is never excluded.');
+        $this->assertSame(2, $this->drops('exclude', $this->siteId));
+    }
+
+    public function testHostileEventPropertiesNeitherStopTheRollupNorBreakThePages(): void
+    {
+        $other = $this->sites->create($this->projectId, 'Other', 'other.example', self::NOW);
+        $long = str_repeat('v', 240);
+        $hostile = [
+            ['revenue' => 1, 'currency' => 'aaaaaaa€'],
+            ['revenue' => 9e16, 'currency' => 'AAAAAAAA1'],
+            ['revenue' => 9e16, 'currency' => 'AAAAAAAA2'],
+            ['revenue' => 1e308, 'currency' => 'USD'],
+            ['revenue' => 1e308, 'currency' => 'USD'],
+            ['revenue' => 999999999, 'currency' => 'USD'],
+            ['revenue' => 1, 'currency' => '123'],
+            ['plan' => $long.'  '.str_repeat('x', 20)],
+            ['plan' => $long.'      '.str_repeat('y', 20)],
+        ];
+        foreach ([self::NOW, self::NOW + 86400] as $now) {
+            foreach ($hostile as $props) {
+                $this->assertSame('stored', $this->record(['n' => 'x', 'd' => $props], [], self::IP, $now));
+            }
+        }
+        $this->assertSame('stored', $this->ingest->record(json_encode(['s' => $this->sites->byId($other)['public_id'], 'h' => 'other.example', 'p' => '/']),
+            ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW));
+
+        $site = $this->sites->byId($this->siteId);
+        $build = fn (int $now) => array_map(fn (string $view): array => $this->container['footfallDashboard']->build($site, ['view' => $view, 'range' => '7d'], $now), ['brief', 'outcomes']);
+        $this->assertSame(['', 'USD'], array_keys($build(self::NOW + 86400)[0]['revenue']));
+
+        $stats = $this->container['footfallStats'];
+        $later = self::NOW + 3 * 86400;
+        $this->assertSame('done', $stats->maintain($later, time() + 60)['status']);
+        foreach ([[$this->siteId, 20261212], [$this->siteId, 20261213], [$other, 20261212]] as [$id, $day]) {
+            $this->assertTrue($stats->isRolled($id, $day), "$id $day");
+        }
+        $this->assertEqualsWithDelta(1999999998.0, $build($later)[0]['revenue']['USD'], 0.01);
+        $stats->maintain(self::NOW + 40 * 86400, time() + 60);
+        $this->assertSame([], $this->events(), 'Raw hits still age out.');
+    }
+
+    public function testStoredTotalsTooLargeToAddUpStillRead(): void
+    {
+        foreach ([20261210, 20261211] as $day) {
+            foreach ([['total', '', 0], ['revenue', 'USD', PHP_INT_MAX - 5]] as [$dim, $label, $value]) {
+                $this->assertTrue($this->container['db']->table('footfall_daily')->insert(['site_id' => $this->siteId, 'day' => $day, 'dim' => $dim, 'label' => $label,
+                    'views' => 0, 'visitors' => 0, 'visits' => 0, 'bounces' => 0, 'seconds' => 0, 'value' => $value]));
+            }
+        }
+        $page = $this->container['footfallDashboard']->build($this->sites->byId($this->siteId), ['view' => 'brief', 'range' => '7d'], self::NOW);
+        $this->assertGreaterThan(1e17, $page['revenue']['USD']);
+    }
+
+    public function testOneFailingDayDoesNotStopHousekeepingForTheOthers(): void
+    {
+        if (DB_DRIVER !== 'sqlite') {
+            $this->markTestSkipped('The failure is staged with a SQLite trigger.');
+        }
+        $other = $this->sites->create($this->projectId, 'Other', 'other.example', self::NOW);
+        $this->assertSame('stored', $this->record());
+        $this->assertSame('stored', $this->ingest->record(json_encode(['s' => $this->sites->byId($other)['public_id'], 'h' => 'other.example', 'p' => '/']),
+            ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW));
+        $this->container['db']->getConnection()->exec('CREATE TRIGGER refuse BEFORE INSERT ON footfall_daily WHEN NEW.site_id = '.$this->siteId." BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        $result = $this->container['footfallStats']->maintain(self::NOW + 40 * 86400, time() + 60);
+        $this->assertSame('done', $result['status']);
+        $this->assertStringContainsString('1 day could not be totalled', $result['summary']);
+        $this->assertTrue($this->container['footfallStats']->isRolled($other, 20261212));
+        $this->assertSame([$this->siteId], array_map('intval', array_column($this->events(), 'site_id')), 'The other site is pruned; the failed day waits for a later run.');
     }
 
     private function body(array $fields = []): string

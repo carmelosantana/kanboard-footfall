@@ -34,7 +34,7 @@ final class TemplateTest extends FootfallTestCase
         $db = $this->container['db'];
         $day = (int) gmdate('Ymd', $now);
         $this->assertTrue($db->table('footfall_events')->insert([
-            'site_id' => $site, 'day' => $day, 'ts' => $now, 'visitor' => str_repeat('a', 32),
+            'site_id' => $site, 'day' => $day, 'ts' => $now, 'visitor' => str_repeat('a', 32), 'visit' => str_repeat('a', 16),
             'kind' => 0, 'path' => '/', 'source' => $source, 'device' => 'desktop',
             'browser' => 'Firefox', 'country' => 'US', 'name' => '',
         ]));
@@ -62,26 +62,37 @@ final class TemplateTest extends FootfallTestCase
         $page->show();
         $this->assertStringContainsString('href="https://db-ip.com">IP Geolocation by DB-IP</a>', $html);
         $e = $this->container['helper']->text->e(...);
-        foreach ([$name, $path, $source, $event] as $hostile) {
-            $this->assertStringNotContainsString($hostile, $html);
-            $this->assertStringContainsString($e($hostile), $html);
+        $this->assertTrue($this->sites->updateOptions($project, $site, ['heatmaps' => 1]));
+        for ($i = 0; $i < 5; $i++) {
+            $this->container['footfallHeat']->add($site, $day, $path, 'desktop', [[$source, $event, 1, 1, 0], ['a.x', $event, 1, 1, 0]], 5, 'v'.$i);
         }
+        $all = '';
+        foreach (['brief', 'acquisition', 'content', 'audience', 'outcomes', 'experience'] as $view) {
+            $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'range' => 'bogus', 'view' => $view]);
+            $page->show();
+            $all .= $html;
+            $withoutCharts = preg_replace('~<svg (?:class="ff-(?:spark|sil)" )?viewBox="[^"]*"[^>]*>.*?</svg>~s', '', $html);
+            $this->assertDoesNotMatchRegularExpression('~<(?:script|img|svg|b>bold)\b~', $withoutCharts, $view);
+        }
+        foreach ([$name, $path, $source, $event] as $hostile) {
+            $this->assertStringNotContainsString($hostile, $all);
+            $this->assertStringContainsString($e($hostile), $all);
+        }
+        $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'range' => 'bogus']);
+        $page->show();
         $this->assertSame(1, substr_count($html, '<svg viewBox='));
-        $this->assertStringNotContainsString('data-slot="line-chart"', $html);
-        $this->assertSame(1, preg_match('~<div class="footfall-chart">(<svg\b.*?</svg>)</div>~s', $html, $chart));
-        $this->assertSame(2, substr_count($chart[1], '<path '));
-        $this->assertMatchesRegularExpression('~<h[23]>Devices</h[23]>.*?<th scope="col">Device</th>.*?desktop~s', $html);
-        $this->assertMatchesRegularExpression('~<h[23]>Browsers</h[23]>.*?<th scope="col">Browser</th>.*?Firefox~s', $html);
-        $withoutChart = preg_replace('~<svg viewBox="0 0 600 200"[^>]*>.*?</svg>~s', '', $html);
-        $this->assertDoesNotMatchRegularExpression('~<(?:script|img|svg|b>bold)\b~', $withoutChart);
-        $this->assertMatchesRegularExpression('~<option[^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
+        $this->assertSame(1, preg_match('~<div class="ff-canvas">.*?(<svg viewBox="0 0 1000 300".*?</svg>)~s', $html, $chart));
+        $this->assertSame(4, substr_count($chart[1], '<path '), 'Grid, area, line and today still filling; no comparison was asked for.');
+        $this->assertStringNotContainsString('class="ff-old"', $chart[1]);
+        $this->assertStringContainsString('<span class="ff-lab">Desktop</span>', $all);
+        $this->assertMatchesRegularExpression('~tab%5Btech%5D=browser">Browsers</a>~', $all, 'Browsers is a tab because Firefox rows exist.');
         $this->assertMatchesRegularExpression('~<h[12][^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
-        $this->assertStringContainsString('x:y', $html);
-        $this->assertStringContainsString('/a&amp;lt;b', $html);
-        $this->assertMatchesRegularExpression('~aria-current="page"[^>]*>7d</a>~', $html);
+        $this->assertStringContainsString('x:y', $all);
+        $this->assertStringContainsString('/a&amp;lt;b', $all);
+        $this->assertMatchesRegularExpression('~aria-current="true"[^>]*>7d</a>~', $html);
         $this->assertSame(1, preg_match('~<pre[^>]*><code[^>]*>(.*?)</code></pre>~s', $html, $match));
         $helper = $this->container['helper']->footfall;
-        $this->assertSame($helper->tag(['public_id' => $publicId]), html_entity_decode($match[1], ENT_QUOTES));
+        $this->assertSame($helper->tag(['public_id' => $publicId, 'heatmaps' => 1]), html_entity_decode($match[1], ENT_QUOTES));
 
         $manager->edit();
         $this->assertStringContainsString('value="'.$e($name).'"', $html);
@@ -102,10 +113,24 @@ final class TemplateTest extends FootfallTestCase
 
         $this->assertStringContainsString('<code>&lt;/head&gt;</code>', $html);
         $this->assertStringContainsString('<strong>example.com/&lt;team&gt;&amp;lt;</strong>', $html);
-        $this->assertStringContainsString("<code>footfall('signup')</code>", $html);
+        $this->assertStringContainsString("<code>footfall('signup', { plan: 'pro' })</code>", $html);
         $this->assertStringContainsString('<code>data-footfall-event="signup"</code>', $html);
         $this->assertStringNotContainsString('&lt;strong&gt;', $html);
         $this->assertStringNotContainsString('&lt;code&gt;', $html);
+    }
+
+    public function testAppSetupShowsTheEndpointKeyAndAnSdkSnippet(): void
+    {
+        $this->assertTrue($this->container['configModel']->save(['application_url' => 'https://kb.example/']));
+        $this->container['memoryCache']->flush();
+        $project = $this->project();
+        $id = $this->sites->create($project, 'Phone <app>', '', time(), 'app');
+        $site = $this->sites->find($project, $id);
+        $html = $this->container['template']->render('Footfall:analytics/setup', ['site' => $site]);
+        $this->assertStringContainsString('https://kb.example/footfall/api/app', $html);
+        $this->assertStringContainsString($site['app_key'], $html);
+        $this->assertStringContainsString('Footfall.start', $html);
+        $this->assertStringNotContainsString('<script defer', $html, 'An app gets no web tag.');
     }
 
     public function testRemoveConfirmationEmphasizesTheEscapedSiteName(): void
@@ -145,6 +170,7 @@ final class TemplateTest extends FootfallTestCase
             '<script defer src="https://kb.example/&quot;a&amp;b/plugins/Footfall/Assets/js/footfall.js" data-site="a123456789012345" referrerpolicy="strict-origin"></script>',
             $helper->tag($site)
         );
+        $this->assertStringContainsString('data-site="a123456789012345" data-heatmaps referrerpolicy', $helper->tag($site + ['heatmaps' => 1]));
         $this->assertSame(100, $helper->pct(150, 100));
         $this->assertSame(0, $helper->pct(100, 0));
         $this->assertSame(0, $helper->pct(-10, 100));
@@ -156,5 +182,23 @@ final class TemplateTest extends FootfallTestCase
             $this->assertStringNotContainsString('NaN', $chart);
             $this->assertStringNotContainsString('INF', $chart);
         }
+    }
+
+    public function testTodayIsDrawnAsStillFillingOnADailyChart(): void
+    {
+        $dash = $this->container['helper']->footfallDash;
+        $today = 86400 * 20000;
+        $series = [
+            ['ts' => $today - 86400, 'label' => 'y', 'views' => 40, 'visitors' => 30],
+            ['ts' => $today, 'label' => 't', 'views' => 2, 'visitors' => 1],
+        ];
+        $chart = $dash->chart($series, null, 'visitors', 'Visitors', 'day', [], 'Before', $today + 600);
+        $this->assertStringContainsString('Today, still filling', $chart);
+        $this->assertStringContainsString('(partial)', $chart);
+        $cmp = $dash->chart($series, [['visitors' => 5], ['visitors' => 30]], 'visitors', 'Visitors', 'day', [], 'Before', $today + 600);
+        $this->assertStringNotContainsString('−97%', $cmp, 'A day still filling is not compared.');
+        $this->assertStringContainsString('+500%', $cmp);
+        $done = $dash->chart($series, null, 'visitors', 'Visitors', 'day', [], 'Before', $today + 86400);
+        $this->assertStringNotContainsString('(partial)', $done);
     }
 }

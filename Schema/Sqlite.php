@@ -4,7 +4,9 @@ namespace Kanboard\Plugin\Footfall\Schema;
 
 use PDO;
 
-const VERSION = 1;
+const VERSION = 2;
+
+require_once __DIR__.'/V2.php';
 
 function version_1(PDO $pdo): void
 {
@@ -66,4 +68,9 @@ function version_1(PDO $pdo): void
         name VARCHAR(40) NOT NULL PRIMARY KEY,
         value TEXT NOT NULL
     )');
+}
+
+function version_2(PDO $pdo): void
+{
+    migrate_v2($pdo, ['driver' => 'sqlite', 'id' => 'INTEGER PRIMARY KEY AUTOINCREMENT', 'big' => 'INTEGER', 'double' => 'REAL', 'text' => 'TEXT', 'bin' => '', 'engine' => '', 'widen' => '']);
 }

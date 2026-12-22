@@ -148,6 +148,20 @@ final class MaintenanceTest extends FootfallTestCase
         $this->assertSame(1, $this->container['footfallStats']->calls);
     }
 
+    public function testAFailingWeeklyEmailDoesNotStopTheCountryCheck(): void
+    {
+        $this->container['footfallWeekly'] = new class {
+            public function run(int $now): int
+            {
+                throw new RuntimeException('private detail');
+            }
+        };
+        $result = $this->container['footfallMaintenance']->run(time() + 10);
+        $this->assertSame('done', $result['status']);
+        $this->assertStringEndsWith('; country database: not installed', $result['summary']);
+        $this->assertStringNotContainsString('private detail', $result['summary']);
+    }
+
     public function testMaintenanceReportsCheckingWhenAValidatorCheckWillBeRetried(): void
     {
         $now = time();

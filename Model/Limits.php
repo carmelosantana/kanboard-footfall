@@ -4,12 +4,18 @@ namespace Kanboard\Plugin\Footfall\Model;
 
 final class Limits
 {
-    public const BODY_MAX = 2048;
+    public const BODY_MAX = 8192;
+    public const COMPAT_BODY_MAX = 16384;
+    public const BATCH_MAX = 25;
     public const PATH_MAX = 255;
     public const SOURCE_MAX = 190;
     public const NAME_MAX = 64;
     public const SITE_PER_MINUTE = 600;
     public const VISITOR_PER_MINUTE = 60;
+    /** App events from one address, whatever devices it claims to be. */
+    public const SENDER_PER_MINUTE = 300;
+    /** Page-leave beacons and Umami performance reports from one address. */
+    public const BEACONS_PER_MINUTE = 60;
     public const SITES_PER_PROJECT = 20;
     public const RAW_DAYS = 30;
     public const DROP_DAYS = 90;

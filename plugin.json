@@ -1,7 +1,7 @@
 {
     "name": "Footfall",
-    "description": "Cookieless website analytics for each project: one script tag, visitors and page views on a project page.",
-    "version": "1.0.0",
+    "description": "Cookieless, Umami-compatible website and app analytics for each project, with heatmaps and consent-only session replay.",
+    "version": "1.1.0",
     "author": "Carmelo Santana",
     "license": "MIT",
     "homepage": "https://github.com/carmelosantana/kanboard-footfall",

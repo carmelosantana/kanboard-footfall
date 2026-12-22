@@ -28,6 +28,12 @@ final class FootfallHelper extends Base
         return $public;
     }
 
+    /** The named template variables, for passing a page's parameters on to a partial. */
+    public function only(array $vars, array $names): array
+    {
+        return array_intersect_key($vars, array_flip($names));
+    }
+
     public function text(string $value): string
     {
         return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
@@ -42,7 +48,9 @@ final class FootfallHelper extends Base
 
         $src = $this->text($url.'/plugins/Footfall/Assets/js/footfall.js');
         $id = $this->text($site['public_id']);
-        return '<script defer src="'.$src.'" data-site="'.$id.'" referrerpolicy="strict-origin"></script>';
+        $heat = (int) ($site['heatmaps'] ?? 0) === 1 ? ' data-heatmaps' : '';
+        $replay = (int) ($site['replay'] ?? 0) === 1 && !$this->footfallReplay->serverOff() ? ' data-replay' : '';
+        return '<script defer src="'.$src.'" data-site="'.$id.'"'.$heat.$replay.' referrerpolicy="strict-origin"></script>';
     }
 
     /** What to do about a site that counts nothing, as plain text. Empty while hits arrive. */

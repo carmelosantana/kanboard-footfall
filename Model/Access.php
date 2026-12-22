@@ -82,10 +82,39 @@ final class Access extends Base
         return array_map(self::siteSummary(...), $this->footfallSites->forProject($id));
     }
 
-    public function stats(mixed $siteId, mixed $range, int $now): array
+    /**
+     * A site's figures over a range. With a comparison or filters they come from the visit-aware report (visits,
+     * bounce rate, time and events too) and the comparison carries the change in percent.
+     */
+    public function stats(mixed $siteId, mixed $range, int $now, ?string $compare = null, array $filters = []): array
     {
         $site = $this->requireStatsSite($siteId, $range);
         $id = (int) $site['id'];
+        if ($compare !== null || $filters !== []) {
+            $report = $this->footfallReport;
+            $q = Query::fromRequest($id, ['range' => $range, 'f' => $filters, 'compare' => $compare ?? ''], $now);
+            $totals = $report->summary($q);
+            $out = [
+                'site' => self::siteSummary($site),
+                'range' => $range,
+                'totals' => $totals,
+                'series' => array_map(static fn (array $row): array => ['label' => $row['label'], 'views' => $row['views'], 'visitors' => $row['visitors'], 'visits' => $row['visits']],
+                    $report->series($q)),
+            ];
+            if ($filters !== []) {
+                $out['filters'] = $filters;
+            }
+            $before = $q->comparison();
+            if ($compare !== null && $before !== null) {
+                $then = $report->summary($before);
+                $change = [];
+                foreach (['views', 'visitors', 'visits', 'events', 'bounce_rate', 'visit_seconds'] as $key) {
+                    $change[$key] = $then[$key] == 0 ? null : round(100 * ($totals[$key] - $then[$key]) / $then[$key], 1);
+                }
+                $out['compare'] = ['mode' => $compare] + $then + ['from' => gmdate('Y-m-d', $before->start), 'to' => gmdate('Y-m-d', $before->end), 'change' => $change];
+            }
+            return $out;
+        }
         return [
             'site' => self::siteSummary($site),
             'range' => $range,
@@ -94,11 +123,22 @@ final class Access extends Base
         ];
     }
 
-    public function top(mixed $siteId, mixed $range, mixed $dimension, int $now): array
+    public function top(mixed $siteId, mixed $range, mixed $dimension, int $now, array $filters = []): array
     {
         $site = $this->requireStatsSite($siteId, $range);
         if (!is_string($dimension) || !in_array($dimension, Stats::DIMS, true)) {
             throw new AccessDeniedException();
+        }
+        if ($filters !== []) {
+            $q = Query::fromRequest((int) $site['id'], ['range' => $range, 'f' => $filters], $now);
+            return [
+                'site' => self::siteSummary($site),
+                'range' => $range,
+                'dimension' => $dimension,
+                'filters' => $filters,
+                'rows' => array_map(static fn (array $r): array => ['label' => $r['label'], 'views' => $r['views'], 'visitors' => $r['visitors'], 'visits' => $r['visits']],
+                    $this->footfallReport->top($q, $dimension)),
+            ];
         }
 
         $attribution = $dimension === 'country' ? Sources::attribution($this->footfallState->get('geo_active', 'off')) : [];

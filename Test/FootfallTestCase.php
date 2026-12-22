@@ -35,6 +35,7 @@ abstract class FootfallTestCase extends Base
             'ts' => $ts,
             'day' => (int) gmdate('Ymd', $ts),
             'visitor' => str_repeat('a', 32),
+            'visit' => str_repeat('a', 16),
             'kind' => 0,
             'path' => '/article',
             'name' => '',

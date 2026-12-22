@@ -4,6 +4,8 @@ namespace Kanboard\Plugin\Footfall\Controller;
 
 use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
+use Kanboard\Plugin\Footfall\Model\Goals;
+use Kanboard\Plugin\Footfall\Model\Sites;
 
 final class FootfallSiteController extends BaseController
 {
@@ -18,9 +20,11 @@ final class FootfallSiteController extends BaseController
         $project = $this->getProject();
         $this->requirePost();
         $values = $this->siteValues();
-        $id = $this->footfallSites->create((int) $project['id'], $values['name'], $values['domain'], time());
+        $kind = $this->request->getRawValue('kind') === 'app' ? 'app' : 'web';
+        $values['kind'] = $kind;
+        $id = $this->footfallSites->create((int) $project['id'], $values['name'], $values['domain'], time(), $kind);
         if ($id === 0) {
-            $error = $this->footfallSites->refusal((int) $project['id'], $values['name'], $values['domain']);
+            $error = $this->footfallSites->refusal((int) $project['id'], $values['name'], $values['domain'], null, $kind);
             $this->form($project, $values, null, $error ?: t('Could not add the site. Try again.'));
             return;
         }
@@ -89,6 +93,138 @@ final class FootfallSiteController extends BaseController
         }
         $this->flash->success(t('Site removed.'));
         $this->redirectToAnalytics($project);
+    }
+
+    /** Switches, exclusions, goals, funnels, chart notes, the share link and the app key for one site. */
+    public function settings(array $revealed = []): void
+    {
+        $project = $this->getProject();
+        $site = $this->getSite((int) $project['id']);
+        $siteId = (int) $site['id'];
+        $today = (int) gmdate('Ymd');
+        $this->response->html($this->helper->layout->project('Footfall:site/settings', [
+            'project' => $project,
+            'site' => $site,
+            'title' => t('Site settings'),
+            'route' => ['plugin' => 'Footfall', 'project_id' => (int) $project['id'], 'site_id' => $siteId],
+            'goals' => $this->footfallGoals->forSite($siteId),
+            'funnels' => $this->footfallGoals->funnels($siteId),
+            'notes' => $this->footfallGoals->notes($siteId, (int) gmdate('Ymd', time() - 400 * 86400), $today),
+            'revealed' => $revealed,
+            'apiUrl' => $this->helper->url->base().'footfall/api',
+        ]));
+    }
+
+    public function options(): void
+    {
+        $this->change(function (int $projectId, array $site): bool {
+            $values = ['replay_sample' => $this->request->getRawValue('replay_sample') ?? 100, 'exclude' => $this->text('exclude')];
+            foreach (Sites::OPTIONS as $option) {
+                $values[$option] = $this->request->getRawValue($option) === '1';
+            }
+            return $this->footfallSites->updateOptions($projectId, (int) $site['id'], $values);
+        }, t('Settings saved.'));
+    }
+
+    public function goal(): void
+    {
+        $this->change(fn (int $projectId, array $site): bool => $this->footfallGoals->create(
+            (int) $site['id'], $this->text('name'), $this->text('kind'), $this->text('pattern')
+        ) > 0, t('Goal added.'), t('A goal needs a name and a path starting with / (use * as a wildcard) or an event name.'));
+    }
+
+    public function goalRemove(): void
+    {
+        $this->change(fn (int $projectId, array $site): bool => $this->footfallGoals->remove((int) $site['id'], $this->id('goal_id')), t('Goal removed.'));
+    }
+
+    public function funnel(): void
+    {
+        $this->change(fn (int $projectId, array $site): bool => $this->footfallGoals->createFunnel(
+            (int) $site['id'], $this->text('name'), Goals::parseSteps($this->text('steps'))
+        ) > 0, t('Funnel added.'), t('A funnel needs a name and 2 to 5 steps, one per line.'));
+    }
+
+    public function funnelRemove(): void
+    {
+        $this->change(fn (int $projectId, array $site): bool => $this->footfallGoals->removeFunnel((int) $site['id'], $this->id('funnel_id')), t('Funnel removed.'));
+    }
+
+    public function note(): void
+    {
+        $this->change(fn (int $projectId, array $site): bool => $this->footfallGoals->addNote(
+            (int) $site['id'], $this->text('day'), $this->text('text'), (int) $this->userSession->getId()
+        ) > 0, t('Note added.'), t('A note needs a day and up to 190 characters of text.'));
+    }
+
+    public function noteRemove(): void
+    {
+        $this->change(fn (int $projectId, array $site): bool => $this->footfallGoals->removeNote((int) $site['id'], $this->id('note_id')), t('Note removed.'));
+    }
+
+    /** Turns the share link on (a new token, shown once) or off. */
+    public function share(): void
+    {
+        $project = $this->getProject();
+        $this->requirePost();
+        $site = $this->getSite((int) $project['id']);
+        $on = $this->request->getRawValue('on') === '1';
+        $token = $this->footfallSites->setShare((int) $project['id'], (int) $site['id'], $on);
+        if ($on && $token !== '') {
+            $this->settings(['share' => $token]);
+            return;
+        }
+        $this->flash->success(t('Share link turned off.'));
+        $this->redirectToSettings($project, (int) $site['id']);
+    }
+
+    /** A new key for an app site, shown once. The old key stops working at once. */
+    public function appKey(): void
+    {
+        $project = $this->getProject();
+        $this->requirePost();
+        $site = $this->getSite((int) $project['id']);
+        $key = $this->footfallSites->rotateAppKey((int) $project['id'], (int) $site['id']);
+        if ($key === '') {
+            throw new AccessForbiddenException();
+        }
+        $this->settings(['app_key' => $key]);
+    }
+
+    /** @param callable(int, array): bool $apply */
+    private function change(callable $apply, string $done, string $refused = ''): void
+    {
+        $project = $this->getProject();
+        $this->requirePost();
+        $site = $this->getSite((int) $project['id']);
+        if ($apply((int) $project['id'], $site)) {
+            $this->flash->success($done);
+        } else {
+            $this->flash->failure($refused !== '' ? $refused : t('Nothing changed.'));
+        }
+        $this->redirectToSettings($project, (int) $site['id']);
+    }
+
+    private function text(string $name): string
+    {
+        $value = $this->request->getRawValue($name);
+        return is_string($value) ? $value : '';
+    }
+
+    private function id(string $name): int
+    {
+        $value = $this->text($name);
+        if (!ctype_digit($value)) {
+            throw new AccessForbiddenException();
+        }
+        return (int) $value;
+    }
+
+    private function redirectToSettings(array $project, int $siteId): void
+    {
+        $this->response->redirect($this->helper->url->to('FootfallSiteController', 'settings', [
+            'plugin' => 'Footfall', 'project_id' => $project['id'], 'site_id' => $siteId,
+        ]));
     }
 
     private function requirePost(): void

@@ -21,12 +21,34 @@ final class McpFootfall extends Base
 
     public function siteSummary(array $args): array
     {
-        return $this->footfallAccess->stats($args['site_id'], $args['range'] ?? '7d', time());
+        $compare = $args['compare'] ?? null;
+        if ($compare !== null && !in_array($compare, Query::COMPARE, true)) {
+            throw new InvalidArgumentException('compare is prev (the span just before) or yoy (the same span a year earlier).');
+        }
+        return $this->footfallAccess->stats($args['site_id'], $args['range'] ?? '7d', time(), $compare, self::filters($args));
     }
 
     public function siteTop(array $args): array
     {
-        return $this->footfallAccess->top($args['site_id'], $args['range'] ?? '7d', $args['dimension'] ?? 'path', time());
+        return $this->footfallAccess->top($args['site_id'], $args['range'] ?? '7d', $args['dimension'] ?? 'path', time(), self::filters($args));
+    }
+
+    /** @return array<string, string> */
+    private static function filters(array $args): array
+    {
+        $filters = $args['filters'] ?? [];
+        if (!is_array($filters)) {
+            throw new InvalidArgumentException('filters is an object of dimension and value.');
+        }
+        foreach ($filters as $dim => $value) {
+            if (!is_string($dim) || !isset(Query::FILTERS[$dim])) {
+                throw new InvalidArgumentException('Unknown filter '.json_encode($dim).'. Use one of: '.implode(', ', array_keys(Query::FILTERS)).'.');
+            }
+            if (!is_string($value) || strlen($value) > Limits::PATH_MAX) {
+                throw new InvalidArgumentException('Filter '.$dim.' needs a string of at most '.Limits::PATH_MAX.' bytes.');
+            }
+        }
+        return $filters;
     }
 
     public function createSite(array $args): array

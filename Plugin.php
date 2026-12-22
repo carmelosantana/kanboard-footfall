@@ -6,6 +6,7 @@ use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Footfall\Api\Procedure;
 use Kanboard\Plugin\Footfall\Console\MaintainCommand;
+use Kanboard\Plugin\Footfall\Helper\DashHelper;
 use Kanboard\Plugin\Footfall\Helper\FootfallHelper;
 use Kanboard\Plugin\Footfall\Model\Access;
 use Kanboard\Plugin\Footfall\Model\Collector;
@@ -19,6 +20,17 @@ use Kanboard\Plugin\Footfall\Model\McpFootfall;
 use Kanboard\Plugin\Footfall\Model\Sites;
 use Kanboard\Plugin\Footfall\Model\Stats;
 use Kanboard\Plugin\Footfall\Model\State;
+use Kanboard\Plugin\Footfall\Model\AppIngest;
+use Kanboard\Plugin\Footfall\Model\Goals;
+use Kanboard\Plugin\Footfall\Model\Heat;
+use Kanboard\Plugin\Footfall\Model\Rate;
+use Kanboard\Plugin\Footfall\Model\Replay;
+use Kanboard\Plugin\Footfall\Model\Report;
+use Kanboard\Plugin\Footfall\Model\Umami;
+use Kanboard\Plugin\Footfall\Model\Dashboard;
+use Kanboard\Plugin\Footfall\Model\Keys;
+use Kanboard\Plugin\Footfall\Model\UmamiApi;
+use Kanboard\Plugin\Footfall\Model\Weekly;
 use Pimple\Container;
 
 final class Plugin extends Base
@@ -34,8 +46,19 @@ final class Plugin extends Base
         $this->container['footfallLookup'] = static fn (Container $container): Lookup => new Lookup($container);
         $this->container['footfallIngest'] = static fn (Container $container): Ingest => new Ingest($container);
         $this->container['footfallCollector'] = static fn (Container $container): Collector => new Collector($container);
+        $this->container['footfallReport'] = static fn (Container $container): Report => new Report($container);
+        $this->container['footfallGoals'] = static fn (Container $container): Goals => new Goals($container);
+        $this->container['footfallRate'] = static fn (Container $container): Rate => new Rate($container);
+        $this->container['footfallHeat'] = static fn (Container $container): Heat => new Heat($container);
+        $this->container['footfallApp'] = static fn (Container $container): AppIngest => new AppIngest($container);
+        $this->container['footfallReplay'] = static fn (Container $container): Replay => new Replay($container);
+        $this->container['footfallUmami'] = static fn (Container $container): Umami => new Umami($container);
+        $this->container['footfallUmamiApi'] = static fn (Container $container): UmamiApi => new UmamiApi($container);
+        $this->container['footfallKeys'] = static fn (Container $container): Keys => new Keys($container);
+        $this->container['footfallDashboard'] = static fn (Container $container): Dashboard => new Dashboard($container);
 
         $this->container['footfallAccess'] = static fn (Container $container): Access => new Access($container);
+        $this->container['footfallWeekly'] = static fn (Container $container): Weekly => new Weekly($container);
         $this->container['footfallMaintenance'] = static fn (Container $container): Maintenance => new Maintenance($container);
 
         if (isset($this->container['api'])) {
@@ -59,18 +82,61 @@ final class Plugin extends Base
         ]]);
 
         $this->applicationAccessMap->add('FootfallCollectController', 'collect', Role::APP_PUBLIC);
+        $this->applicationAccessMap->add('FootfallUmamiController', 'api', Role::APP_PUBLIC);
+        $this->applicationAccessMap->add('FootfallShareController', ['show', 'live'], Role::APP_PUBLIC);
+        $this->applicationAccessMap->add('FootfallKeyController', '*', Role::APP_USER);
+        $this->applicationAccessMap->add('FootfallGlobalController', '*', Role::APP_USER);
+        $this->routeUmami();
         $this->applicationAccessMap->add('FootfallGeoController', '*', Role::APP_ADMIN);
         $this->projectAccessMap->add('FootfallController', '*', Role::PROJECT_VIEWER);
         $this->projectAccessMap->add('FootfallSiteController', '*', Role::PROJECT_MANAGER);
+        $this->projectAccessMap->add('FootfallReplayController', '*', Role::PROJECT_MANAGER);
         $this->helper->register('footfall', FootfallHelper::class);
+        $this->helper->register('footfallDash', DashHelper::class);
         $this->hook->on('template:config:sidebar', ['template' => 'Footfall:geo/sidebar']);
         $this->hook->on('template:project:dropdown', ['template' => 'Footfall:project/dropdown']);
+        $this->hook->on('template:user:sidebar:actions', ['template' => 'Footfall:keys/sidebar']);
+        $this->hook->on('template:dashboard:page-header:menu', ['template' => 'Footfall:dash/menu']);
         $this->hook->on('kit:modules', static fn (string $controller, ?string $plugin): array =>
             match ([$controller, $plugin]) {
-                ['FootfallController', 'Footfall'] => ['charts', 'ops'],
+                ['FootfallController', 'Footfall'], ['FootfallGlobalController', 'Footfall'] => ['charts', 'ops'],
                 ['FootfallGeoController', 'Footfall'] => ['settings'],
                 default => [],
             });
+    }
+
+    /**
+     * Umami clients append /api/send (and the read API its own paths) to a base URL. Kanboard's route table needs
+     * ENABLE_URL_REWRITE, so Footfall maps /footfall/api/… itself, also as /index.php/footfall/api/… for servers
+     * that pass PATH_INFO but do not rewrite.
+     */
+    private function routeUmami(): void
+    {
+        // Raw globals: reading the request service here would freeze it before Kanboard has finished setting up.
+        $uri = $_SERVER['REQUEST_URI'] ?? '';
+        if (!is_string($uri) || $uri === '' || isset($_GET['controller'])) {
+            return;
+        }
+        $script = $_SERVER['SCRIPT_NAME'] ?? '/index.php';
+        $path = self::umamiPath($uri, str_replace('\\', '/', dirname(is_string($script) ? $script : '/index.php')).'/');
+        if ($path !== null) {
+            $this->request->setParams(['controller' => 'FootfallUmamiController', 'action' => 'api', 'plugin' => 'Footfall', 'p' => $path]);
+        }
+    }
+
+    public static function umamiPath(string $uri, string $dir): ?string
+    {
+        $path = (string) parse_url($uri, PHP_URL_PATH);
+        $dir = rtrim($dir, '/');
+        if ($dir !== '' && str_starts_with($path, $dir.'/')) {
+            $path = substr($path, strlen($dir));
+        }
+        if (str_starts_with($path, '/index.php/')) {
+            $path = substr($path, strlen('/index.php'));
+        }
+        return preg_match('~\A/footfall(/api(?:/[A-Za-z0-9_.-]+)+)\z~', $path, $match) === 1 && !str_contains($match[1], '..')
+            ? $match[1]
+            : null;
     }
 
     /** Local handlers named by mcp-tools.json. McpServer asks for them; nothing else does. */
@@ -98,7 +164,9 @@ final class Plugin extends Base
     {
         if (strcasecmp((string) $this->router->getPlugin(), 'Footfall') === 0) {
             $this->hook->on('template:layout:css', ['template' => 'plugins/Footfall/Assets/css/footfall.css']);
+            $this->hook->on('template:layout:css', ['template' => 'plugins/Footfall/Assets/css/footfall-dash.css']);
             $this->hook->on('template:layout:js', ['template' => 'plugins/Footfall/Assets/js/footfall-admin.js']);
+            $this->hook->on('template:layout:js', ['template' => 'plugins/Footfall/Assets/js/footfall-dash.js']);
         }
     }
 

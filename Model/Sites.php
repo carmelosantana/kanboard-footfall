@@ -6,22 +6,27 @@ use Kanboard\Core\Base;
 use Kanboard\Model\ProjectModel;
 use PicoDb\Table;
 
+use function Kanboard\Plugin\Footfall\Schema\uuid4;
+
 final class Sites extends Base
 {
     private const TABLE = 'footfall_sites';
     private const SITE_NAME_MAX = 80;
     private const PUBLIC_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
-    public function create(int $projectId, string $name, string $domain, int $now): int
+    public const OPTIONS = ['heatmaps', 'replay', 'titles', 'report_weekly'];
+
+    public function create(int $projectId, string $name, string $domain, int $now, string $kind = 'web'): int
     {
         $name = trim($name);
-        $domain = $this->normalizeDomain($domain);
-        if ($projectId <= 0 || !$this->validName($name) || $domain === '') {
+        $domain = $kind === 'app' ? '' : $this->normalizeDomain($domain);
+        if ($projectId <= 0 || !$this->validName($name) || ($kind === 'web' && $domain === '') || !in_array($kind, ['web', 'app'], true)) {
             return 0;
         }
 
         $publicId = $this->randomPublicId();
-        return (int) $this->db->transaction(function () use ($projectId, $name, $domain, $now, $publicId): int {
+        $extra = ['uuid' => self::uuid(), 'kind' => $kind, 'app_key' => $kind === 'app' ? self::appKey() : ''];
+        return (int) $this->db->transaction(function () use ($projectId, $name, $domain, $now, $publicId, $extra): int {
             // Lock the project before checking the cap so concurrent creates see earlier inserts.
             $project = $this->db->table(ProjectModel::TABLE)->eq('id', $projectId);
             if (!$project->update(['id' => $projectId]) || !$project->exists()) {
@@ -41,16 +46,102 @@ final class Sites extends Base
                 'domain' => $domain,
                 'enabled' => 1,
                 'created_at' => $now,
-            ]);
+            ] + $extra);
         });
     }
 
     public function update(int $projectId, int $siteId, string $name, string $domain): bool
     {
         $name = trim($name);
+        $site = $this->find($projectId, $siteId);
+        if ($site === null || !$this->validName($name)) {
+            return false;
+        }
+        if (($site['kind'] ?? 'web') === 'app') {
+            return $this->updateSite($projectId, $siteId, ['name' => $name]);
+        }
         $domain = $this->normalizeDomain($domain);
-        return $this->validName($name) && $domain !== ''
-            && $this->updateSite($projectId, $siteId, ['name' => $name, 'domain' => $domain]);
+        return $domain !== '' && $this->updateSite($projectId, $siteId, ['name' => $name, 'domain' => $domain]);
+    }
+
+    /** Per-site switches (heatmaps, replay, titles, weekly report), replay sampling and path exclusions. */
+    public function updateOptions(int $projectId, int $siteId, array $values): bool
+    {
+        $changes = [];
+        foreach (self::OPTIONS as $option) {
+            if (array_key_exists($option, $values)) {
+                $changes[$option] = (int) (bool) $values[$option];
+            }
+        }
+        if (array_key_exists('replay_sample', $values)) {
+            $changes['replay_sample'] = max(1, min(100, (int) $values['replay_sample']));
+        }
+        if (array_key_exists('exclude', $values)) {
+            $changes['exclude'] = implode("\n", Normalize::excludeRules((string) $values['exclude']));
+        }
+        return $changes !== [] && $this->updateSite($projectId, $siteId, $changes);
+    }
+
+    public function rotateAppKey(int $projectId, int $siteId): string
+    {
+        $site = $this->find($projectId, $siteId);
+        if ($site === null || $site['kind'] !== 'app') {
+            return '';
+        }
+        $key = self::appKey();
+        return $this->updateSite($projectId, $siteId, ['app_key' => $key]) ? $key : '';
+    }
+
+    /** A new share link token, shown once. Only its hash is kept. An empty string turns sharing off. */
+    public function setShare(int $projectId, int $siteId, bool $on): string
+    {
+        $token = $on ? bin2hex(random_bytes(16)) : '';
+        $hash = $on ? hash('sha256', $token) : '';
+        return $this->updateSite($projectId, $siteId, ['share_hash' => $hash]) ? $token : '';
+    }
+
+    public function byShareToken(string $token): ?array
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/', $token)) {
+            return null;
+        }
+        return $this->db->table(self::TABLE)->eq('share_hash', hash('sha256', $token))->findOne();
+    }
+
+    public function byUuid(string $uuid): ?array
+    {
+        $uuid = strtolower($uuid);
+        if (!preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/', $uuid)) {
+            return null;
+        }
+        return $this->db->table(self::TABLE)->eq('uuid', $uuid)->findOne();
+    }
+
+    public function byAppKey(string $key): ?array
+    {
+        if (!preg_match('/\AFF-A-[a-z0-9]{20}\z/', $key)) {
+            return null;
+        }
+        return $this->db->table(self::TABLE)->eq('app_key', $key)->eq('kind', 'app')->findOne();
+    }
+
+    public static function uuid(): string
+    {
+        require_once __DIR__.'/../Schema/V2.php';
+        return uuid4();
+    }
+
+    private static function appKey(): string
+    {
+        $alphabet = self::PUBLIC_ID_ALPHABET;
+        $key = '';
+        while (strlen($key) < 20) {
+            $index = ord(random_bytes(1));
+            if ($index < 252) {
+                $key .= $alphabet[$index % 36];
+            }
+        }
+        return 'FF-A-'.$key;
     }
 
     public function setEnabled(int $projectId, int $siteId, bool $enabled): bool
@@ -73,11 +164,11 @@ final class Sites extends Base
     }
 
     /** The reason create() or update() would refuse these values, as plain text, or an empty string. */
-    public function refusal(int $projectId, string $name, string $domain, ?int $siteId = null): string
+    public function refusal(int $projectId, string $name, string $domain, ?int $siteId = null, string $kind = 'web'): string
     {
         return match (true) {
             !$this->validName(trim($name)) => e('Enter a name of 1 to %d characters.', self::SITE_NAME_MAX),
-            $this->normalizeDomain($domain) === '' => e('Enter one domain such as example.com.'),
+            $kind === 'web' && $this->normalizeDomain($domain) === '' => e('Enter one domain such as example.com.'),
             $siteId === null && !$this->projectModel->exists($projectId) => e('This project no longer exists.'),
             $siteId === null && count($this->forProject($projectId)) >= Limits::SITES_PER_PROJECT
                 => e('This project already has %d sites. Remove one first.', Limits::SITES_PER_PROJECT),
