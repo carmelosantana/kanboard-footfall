@@ -217,18 +217,20 @@ final class Report extends Base
 
     /**
      * First or last page view of each visit, counted in SQL so only the top labels leave the database.
-     * Ties on the same second go to the earliest (entry) or latest (exit) row id.
+     * Ties on the same second go to the earliest (entry) or latest (exit) row id. Each visit's hit is looked up from
+     * the window's visits (a LEFT JOIN keeps that order: every visit has its own hit, so no row is ever missing);
+     * joined the other way round, SQLite reads every hit the site has.
      */
     private function entryExit(int $siteId, string $dim, string $where, array $params, int $limit): array
     {
         $pick = $dim === 'entry' ? 'MIN' : 'MAX';
         $rows = $this->query("SELECT label, SUM(vi) AS views, COUNT(*) AS visitors, SUM(vi) AS visits FROM (
                 SELECT p.path AS label, p.day, p.visitor, COUNT(*) AS vi FROM footfall_events p JOIN (
-                    SELECT $pick(e.id) AS id FROM footfall_events e JOIN (
+                    SELECT $pick(e.id) AS id FROM (
                         SELECT day, visit, $pick(ts) AS t FROM footfall_events
                         WHERE site_id = ? AND kind = 0 AND $where GROUP BY day, visit
-                    ) f ON e.site_id = ? AND e.kind = 0 AND e.day = f.day AND e.visit = f.visit AND e.ts = f.t
-                    GROUP BY e.day, e.visit
+                    ) f LEFT JOIN footfall_events e ON e.site_id = ? AND e.kind = 0 AND e.day = f.day AND e.visit = f.visit AND e.ts = f.t
+                    GROUP BY f.day, f.visit
                 ) g ON p.id = g.id
                 GROUP BY p.path, p.day, p.visitor) t
             GROUP BY label ORDER BY SUM(vi) DESC, label ASC LIMIT ?", [$siteId, ...$params, $siteId], $limit)->fetchAll(PDO::FETCH_ASSOC);
