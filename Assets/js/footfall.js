@@ -156,6 +156,201 @@
         return out.replace(/\s+/g, ' ').trim().slice(0, 40);
     }
 
+    const PIECE = 16000;
+    const REPLAY_KEY = 'footfallReplay';
+    // M0: every text node and input masked; media, canvas, SVG and frames left out as blank boxes.
+    const MASK = {
+        maskAllInputs: true,
+        maskTextSelector: '*',
+        blockSelector: 'img,picture,video,audio,canvas,svg,iframe,frame,object,embed',
+        recordCanvas: false,
+        collectFonts: false,
+        inlineImages: false,
+        recordCrossOriginIframes: false,
+        slimDOMOptions: 'all',
+        sampling: { mousemove: 100, scroll: 150, media: 800, input: 'last' },
+    };
+
+    /** Slices of at most size UTF-16 units (48 KiB of UTF-8), never splitting a surrogate pair. */
+    function pieces(text, size = PIECE) {
+        const out = [];
+        for (let i = 0; i < text.length;) {
+            let end = Math.min(i + size, text.length);
+            const code = text.charCodeAt(end - 1);
+            if (end < text.length && code >= 0xd800 && code <= 0xdbff) {
+                end--;
+            }
+            out.push(text.slice(i, end));
+            i = end;
+        }
+        return out;
+    }
+
+    /**
+     * Session replay, started by the site after consent: footfall.replay.start() and .stop(). The server decides
+     * whether this visitor is recorded; the recorder loads only then. Chunks go one at a time, in order.
+     */
+    function replayClient(env) {
+        let token = null;
+        let seq = 0;
+        let buffer = [];
+        let stopRecording = null;
+        let timer = 0;
+        let clicks = 0;
+        let rage = 0;
+        let burst = [];
+        let starting = null;
+        let sending = Promise.resolve();
+
+        function remember(value) {
+            try {
+                if (value) {
+                    env.storage?.setItem(REPLAY_KEY, value);
+                } else {
+                    env.storage?.removeItem(REPLAY_KEY);
+                }
+            } catch {
+                // Storage may be denied; the recording then ends with the page.
+            }
+        }
+
+        function saved() {
+            try {
+                return env.storage?.getItem(REPLAY_KEY) || undefined;
+            } catch {
+                return undefined;
+            }
+        }
+
+        function halt() {
+            stopRecording?.();
+            stopRecording = null;
+            env.clear(timer);
+            timer = 0;
+            buffer = [];
+            token = null;
+            starting = null;
+        }
+
+        function emit(event) {
+            buffer.push(event);
+            if (event.type === 3 && event.data?.source === 2 && event.data.type === 2) {
+                clicks++;
+                burst = burst.filter((t) => event.timestamp - t < 1000);
+                burst.push(event.timestamp);
+                if (burst.length === 3) {
+                    rage++;
+                }
+            }
+            if (buffer.length >= 1000) {
+                flush();
+            }
+        }
+
+        function flush(final) {
+            if (!token || !buffer.length) {
+                return sending;
+            }
+            const current = token;
+            const parts = pieces(JSON.stringify(buffer));
+            const counts = { c: Math.min(clicks, 1000), r: Math.min(rage, clicks, 1000) };
+            buffer = [];
+            clicks = rage = 0;
+            parts.forEach((d, i) => {
+                const body = { t: current, q: seq++, d };
+                if (i < parts.length - 1) {
+                    body.m = 1;
+                } else {
+                    body.c = counts.c;
+                    body.r = counts.r;
+                }
+                sending = sending.then(async () => {
+                    if (token !== current) {
+                        return;
+                    }
+                    try {
+                        const reply = await env.request('/api/replay', body, final ? true : undefined);
+                        if (reply?.status !== 204) {
+                            halt();
+                            remember(null);
+                        }
+                    } catch {
+                        halt();
+                        remember(null);
+                    }
+                });
+            });
+            return sending;
+        }
+
+        function start() {
+            if (starting) {
+                return starting;
+            }
+            const ask = { s: env.site, h: env.host(), p: env.path() };
+            const resume = saved();
+            if (resume) {
+                ask.t = resume;
+            }
+            starting = env.request('/api/replay/start', ask).then(async (reply) => {
+                if ((reply?.status !== 200 && reply?.status !== 201) || typeof reply.body?.t !== 'string') {
+                    starting = null;
+                    if (reply?.status === 204 || reply?.status === 403) {
+                        remember(null);
+                    }
+                    return false;
+                }
+                token = reply.body.t;
+                seq = Number.isInteger(reply.body.q) ? reply.body.q : 0;
+                remember(token);
+                const record = await env.load();
+                if (typeof record !== 'function' || token !== reply.body.t) {
+                    halt();
+                    return false;
+                }
+                stopRecording = record({ ...MASK, emit }) || null;
+                timer = env.every(() => flush(), 5000);
+                return true;
+            }).catch(() => {
+                starting = null;
+                return false;
+            });
+            return starting;
+        }
+
+        async function stop() {
+            const current = token || saved();
+            halt();
+            remember(null);
+            if (!current) {
+                return false;
+            }
+            try {
+                await env.request('/api/replay/stop', { t: current }, true);
+            } catch {
+                // The server prunes a recording that stops arriving.
+            }
+            return true;
+        }
+
+        return { start, stop, flush };
+    }
+
+    function loadScript(src, name) {
+        return new Promise((resolve) => {
+            if (window[name]) {
+                resolve(window[name]);
+                return;
+            }
+            const el = document.createElement('script');
+            el.src = src;
+            el.async = true;
+            el.onload = () => resolve(window[name] || null);
+            el.onerror = () => resolve(null);
+            document.head.appendChild(el);
+        });
+    }
+
     function start() {
         let storage;
         try {
@@ -216,6 +411,33 @@
             }
         }
         window.footfall = track;
+        const base = script.src.slice(0, script.src.indexOf('plugins/Footfall/'));
+        const replay = data.replay === undefined ? null : replayClient({
+            site,
+            host: () => location.hostname,
+            path: () => location.pathname,
+            storage: (() => {
+                try {
+                    return globalThis.sessionStorage;
+                } catch {
+                    return null;
+                }
+            })(),
+            request: (path, body, keepalive) => fetch(base + '?controller=FootfallUmamiController&action=api&plugin=Footfall&p=' + path, {
+                method: 'POST',
+                credentials: 'omit',
+                referrerPolicy: 'strict-origin',
+                keepalive: keepalive === true,
+                body: JSON.stringify(body),
+            }).then(async (reply) => ({ status: reply.status, body: reply.status === 200 || reply.status === 201 ? await reply.json() : null })),
+            load: () => loadScript(base + 'plugins/Footfall/Assets/vendor/rrweb/record.min.js', 'rrwebRecord').then((lib) => lib?.record || null),
+            every: (fn, ms) => setInterval(fn, ms),
+            clear: (id) => clearInterval(id),
+        });
+        track.replay = {
+            start: () => (replay ? replay.start() : Promise.resolve(false)),
+            stop: () => (replay ? replay.stop() : Promise.resolve(false)),
+        };
         if (!window.umami) {
             window.umami = { track, identify() {} };
         }
@@ -368,6 +590,7 @@
             }
         });
         window.addEventListener('pagehide', flush);
+        window.addEventListener('pagehide', () => replay?.flush(true));
 
         function pathChanged() {
             if (page !== location.pathname) {
@@ -401,6 +624,6 @@
 
     start();
     if (globalThis.__FOOTFALL_TEST__ === true) {
-        globalThis.__footfallTest = { collectUrl, payload, allowed, selector, label, excluded };
+        globalThis.__footfallTest = { collectUrl, payload, allowed, selector, label, excluded, replayClient, pieces };
     }
 })();

@@ -125,6 +125,7 @@ final class Stats extends Base
         $sites = $this->db->table('footfall_sites')->columns('id');
         $this->db->table('footfall_drops')->notInSubquery('site_id', $sites)->remove();
         $this->footfallHeat->prune(self::day($now - Limits::RAW_DAYS * self::DAY), $siteIds);
+        $this->footfallReplay->prune($now);
 
         $rolled = $pruned = 0;
         // Days before the day containing the grace cutoff ended by that cutoff.

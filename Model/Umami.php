@@ -33,6 +33,20 @@ final class Umami extends Base
             [$status, $data] = $this->footfallApp->handle($body, $server, $ip, $now);
             return $this->reply($status, $data);
         }
+        if ($path === '/api/replay' || $path === '/api/replay/start' || $path === '/api/replay/stop') {
+            if ($method !== 'POST') {
+                return $this->reply(405, ['message' => 'Method not allowed.']);
+            }
+            if (strlen($body) > Replay::BODY_MAX) {
+                return $this->reply(413, ['message' => 'Request too large.']);
+            }
+            [$status, $data] = match ($path) {
+                '/api/replay/start' => $this->footfallReplay->start($body, $server, $ip, $now),
+                '/api/replay/stop' => $this->footfallReplay->stop($body, $server),
+                default => $this->footfallReplay->chunk($body, $server, $now),
+            };
+            return $this->reply($status, $data);
+        }
         if ($path === '/api/send' || $path === '/api/batch' || $path === '/api/record') {
             if ($method !== 'POST') {
                 return $this->reply(405, ['message' => 'Method not allowed.']);

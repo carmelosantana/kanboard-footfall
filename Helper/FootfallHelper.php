@@ -49,7 +49,8 @@ final class FootfallHelper extends Base
         $src = $this->text($url.'/plugins/Footfall/Assets/js/footfall.js');
         $id = $this->text($site['public_id']);
         $heat = (int) ($site['heatmaps'] ?? 0) === 1 ? ' data-heatmaps' : '';
-        return '<script defer src="'.$src.'" data-site="'.$id.'"'.$heat.' referrerpolicy="strict-origin"></script>';
+        $replay = (int) ($site['replay'] ?? 0) === 1 && !$this->footfallReplay->serverOff() ? ' data-replay' : '';
+        return '<script defer src="'.$src.'" data-site="'.$id.'"'.$heat.$replay.' referrerpolicy="strict-origin"></script>';
     }
 
     /** What to do about a site that counts nothing, as plain text. Empty while hits arrive. */

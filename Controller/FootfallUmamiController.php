@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Footfall\Controller;
 
 use Kanboard\Controller\BaseController;
 use Kanboard\Plugin\Footfall\Model\Limits;
+use Kanboard\Plugin\Footfall\Model\Replay;
 
 /** Umami's URLs: /footfall/api/… (or …?controller=FootfallUmamiController&action=api&plugin=Footfall&p=/api/…). */
 final class FootfallUmamiController extends BaseController
@@ -24,7 +25,7 @@ final class FootfallUmamiController extends BaseController
         [$path, $extra] = self::splitPath($this->request->getStringParam('p'), $_GET);
         $method = strtoupper($this->request->getMethod());
         $body = $method === 'POST'
-            ? (string) file_get_contents('php://input', false, null, 0, Limits::COMPAT_BODY_MAX + 1)
+            ? (string) file_get_contents('php://input', false, null, 0, (str_starts_with($path, '/api/replay') ? Replay::BODY_MAX : Limits::COMPAT_BODY_MAX) + 1)
             : '';
         $server = [];
         foreach (self::SERVER as $key) {

@@ -412,7 +412,7 @@ class Ingest extends Base
         return false;
     }
 
-    private function matchesOrigin(mixed $origin, string $host): bool
+    public function matchesOrigin(mixed $origin, string $host): bool
     {
         return is_string($origin)
             && preg_match('~\Ahttps?://[a-z0-9.-]+(?::[0-9]{1,5})?\z~i', $origin) === 1
