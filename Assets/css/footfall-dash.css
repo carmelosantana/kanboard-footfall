@@ -475,3 +475,30 @@ a.ff-row[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ff-fg); font-weight
 .ff-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; }
 .ff-pick select { font: inherit; padding: 6px 8px; border: 1px solid var(--ff-line); border-radius: var(--ff-r); background: var(--ff-card); color: var(--ff-fg); max-width: 100%; }
 .ff-t td .ff-spark { width: 96px; height: 24px; }
+
+/* Site settings */
+.ff-settings .ff-card { display: flex; flex-direction: column; gap: 10px; }
+.ff-form { display: flex; flex-direction: column; gap: 6px; }
+.ff-form label { margin: 0; font-weight: 500; }
+.ff-form :is(input[type="text"], input[type="number"], input[type="date"], select, textarea) { width: 100%; max-width: none; margin: 2px 0 0; font: inherit; }
+.ff-form input[type="number"] { width: 7em; }
+.ff-form small, .ff-muted { color: var(--ff-dim); }
+.ff-fields { flex-flow: row wrap; align-items: flex-end; gap: 8px; }
+.ff-fields label { display: flex; flex-direction: column; flex: 1 1 9em; font-size: 13px; }
+.ff-fields .ff-grow { flex-basis: 16em; }
+.ff-switch { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--ff-line); font-weight: 400; }
+.ff-switch input { margin-top: 3px; }
+.ff-switch span { display: flex; flex-direction: column; }
+.ff-switch small { color: var(--ff-dim); }
+.ff-inline { display: inline; }
+.ff-quiet { border-color: transparent; background: transparent; color: var(--ff-dim); }
+.ff-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.ff-dl dt { color: var(--ff-dim); }
+.ff-dl dd { margin: 0; overflow-wrap: anywhere; }
+.ff-settings .ff-t th:first-child { width: 30%; max-width: none; padding-right: 8px; }
+.ff-settings .ff-t :is(th, td) { padding-top: 6px; padding-bottom: 6px; vertical-align: top; white-space: normal; }
+.ff-settings .ff-t td { text-align: left; }
+.ff-settings .ff-t td:last-child { width: 1%; text-align: right; white-space: nowrap; }
+.ff-settings .ff-t code { overflow-wrap: normal; word-break: normal; }
+.ff-form textarea { height: auto; min-height: 0; resize: vertical; }
+.ff-settings code { overflow-wrap: anywhere; }

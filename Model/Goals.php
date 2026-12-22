@@ -57,6 +57,23 @@ final class Goals extends Base
         return (int) $this->db->table('footfall_funnels')->persist(['site_id' => $siteId, 'name' => $name, 'steps' => $json]);
     }
 
+    /**
+     * Funnel steps typed one per line: a path, or "event:" and an event name. Blank lines are skipped.
+     *
+     * @return list<array{string, string}>
+     */
+    public static function parseSteps(string $text): array
+    {
+        $steps = [];
+        foreach (preg_split('/\R/', $text) ?: [] as $line) {
+            $line = trim($line);
+            if ($line !== '') {
+                $steps[] = str_starts_with($line, 'event:') ? ['event', trim(substr($line, 6))] : ['path', $line];
+            }
+        }
+        return $steps;
+    }
+
     /** @return list<array{id: int, name: string, steps: list<array{string, string}>}> */
     public function funnels(int $siteId): array
     {
