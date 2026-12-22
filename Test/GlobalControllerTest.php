@@ -41,6 +41,7 @@ final class GlobalControllerTest extends FootfallTestCase
         $this->assertStringContainsString('<option value="all" selected>', $html);
         $this->assertMatchesRegularExpression('~<strong>2 visitors</strong>~', $html, 'Combined over both visible sites, one visitor each.');
         $this->assertMatchesRegularExpression('~<a href="[^"]*site=' .$this->shop.'[^"]*">Shop</a>~', $html);
+        $this->assertStringNotContainsString('action=export', $html, 'All sites has no single series to download.');
     }
 
     public function testASiteOpensTheFullDashboardInTheGlobalPage(): void
@@ -58,6 +59,36 @@ final class GlobalControllerTest extends FootfallTestCase
             try {
                 (new FootfallGlobalController($this->container))->index();
                 $this->fail('Expected access to be forbidden for '.$site);
+            } catch (AccessForbiddenException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testOneSiteDownloadsAsCsvAndOthersAreForbidden(): void
+    {
+        $this->assertMatchesRegularExpression('~href="[^"]*controller=FootfallGlobalController&amp;action=export[^"]*site='.$this->blog.'[^"]*"[^>]*>CSV<~',
+            $this->render(['site' => (string) $this->blog]), 'The global page offers the chart as CSV.');
+
+        $body = '';
+        $response = $this->createMock(Response::class);
+        $response->method('withContentType')->willReturnSelf();
+        $response->method('withFileDownload')->willReturnSelf();
+        $response->method('withBody')->willReturnCallback(function (string $out) use (&$body, $response): Response {
+            $body = $out;
+            return $response;
+        });
+        $this->container['response'] = $response;
+        $this->pageRequest(['site' => (string) $this->blog, 'range' => '7d'], ajax: false);
+        (new FootfallGlobalController($this->container))->export();
+        $this->assertStringStartsWith("date,visitors,visits,views\r\n", $body);
+        $this->assertStringEndsWith(gmdate('Y-m-d').",1,1,1\r\n", $body);
+
+        foreach ([(string) $this->hidden, 'all'] as $site) {
+            $this->pageRequest(['site' => $site], ajax: false);
+            try {
+                (new FootfallGlobalController($this->container))->export();
+                $this->fail('Expected export to be forbidden for '.$site);
             } catch (AccessForbiddenException) {
                 $this->addToAssertionCount(1);
             }

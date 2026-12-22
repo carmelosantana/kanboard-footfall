@@ -39,7 +39,7 @@ final class DashHelper extends Base
     public function csvLink(?string $dim = null): string
     {
         [$controller, , $params] = $this->base;
-        if (!in_array($controller, ['FootfallController', 'FootfallGlobalController'], true)) {
+        if (!in_array($controller, ['FootfallController', 'FootfallGlobalController'], true) || ($params['site'] ?? null) === 'all') {
             return '';
         }
         $params += array_intersect_key($this->state, array_flip(['range', 'from', 'to', 'f'])) + ($dim === null ? [] : ['dim' => $dim]);

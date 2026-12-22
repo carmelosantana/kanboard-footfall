@@ -50,6 +50,12 @@ final class FootfallGlobalController extends BaseController
         ]));
     }
 
+    /** One site's series or one dimension as CSV. "All sites" has no single series to download. */
+    public function export(): void
+    {
+        $this->dashExport($this->pick($this->sites()) ?? throw new AccessForbiddenException());
+    }
+
     public function live(): void
     {
         $site = $this->pick($this->sites()) ?? throw new AccessForbiddenException();
