@@ -286,3 +286,107 @@ test('with data-heatmaps, records element clicks, rage clicks and scroll depth, 
     assert.equal(JSON.stringify(beacon).includes('me@example.com'), false, 'Typed values are never read.');
     assert.equal(views(calls).at(-1).body.p, '/next');
 });
+
+test('coalesces scroll depth with requestAnimationFrame, stops at band 10, and samples pending scroll on flush', () => {
+    let scrollHeightReads = 0;
+    const rafs = [];
+    const { calls, listeners, history, sandbox } = loadTracker({
+        dataset: { site: 'site-id', heatmaps: '' },
+        globals: {
+            requestAnimationFrame: (fn) => { rafs.push(fn); return rafs.length; },
+            cancelAnimationFrame: (id) => { rafs[id - 1] = null; },
+        },
+    });
+    Object.defineProperty(sandbox.document.documentElement, 'scrollHeight', {
+        get() { scrollHeightReads++; return 2000; },
+    });
+    // Many scroll events in one frame should schedule at most one rAF and trigger zero sync scrollHeight reads.
+    sandbox.window.scrollY = 400;
+    for (let i = 0; i < 20; i++) {
+        listeners.scroll();
+    }
+    assert.equal(scrollHeightReads, 0, 'Scroll listener must not read scrollHeight synchronously.');
+    assert.equal(rafs.filter(Boolean).length, 1);
+
+    // Running the frame reads scrollHeight once.
+    rafs.splice(0).forEach((fn) => fn && fn());
+    assert.equal(scrollHeightReads, 1);
+
+    // Reaching band 10 stops any further scrollHeight reads on subsequent scroll events.
+    sandbox.window.scrollY = 1600;
+    listeners.scroll();
+    rafs.splice(0).forEach((fn) => fn && fn());
+    assert.equal(scrollHeightReads, 2);
+    sandbox.window.scrollY = 1700;
+    listeners.scroll();
+    listeners.scroll();
+    assert.equal(rafs.filter(Boolean).length, 0, 'No rAF scheduled once band 10 is reached.');
+    assert.equal(scrollHeightReads, 2);
+
+    // Flush sends band 10.
+    history.pushState({}, '', '/next');
+    const beacon = calls.find(({ body }) => body.x === 1).body;
+    assert.equal(beacon.y, 10);
+});
+
+test('disconnects PerformanceObservers after vitals flush and ignores hadRecentInput-only shifts', () => {
+    let disconnects = 0;
+    const observers = {};
+    const { calls, listeners, document } = loadTracker({
+        globals: {
+            PerformanceObserver: class {
+                constructor(callback) { this.callback = callback; }
+                observe({ type }) { observers[type] = { cb: this.callback, disconnected: false }; this.type = type; }
+                disconnect() { disconnects++; if (observers[this.type]) observers[this.type].disconnected = true; }
+            },
+        },
+    });
+    // FCP disconnects its own paint observer immediately.
+    observers.paint.cb({ getEntries: () => [{ name: 'first-contentful-paint', startTime: 500 }] });
+    assert.equal(observers.paint.disconnected, true);
+
+    // Flush vitals once on hidden -> disconnects remaining observers.
+    document.visibilityState = 'hidden';
+    listeners.visibilitychange();
+    assert.equal(disconnects, 4);
+    assert.equal(calls.filter(({ body }) => body.x === 1).length, 1);
+
+    // Even if a late hadRecentInput shift fires on a fresh tracker with no ttfb, it must not trigger a beacon.
+    const fresh = loadTracker({
+        globals: { performance: { getEntriesByType: () => [] } },
+    });
+    fresh.observe('layout-shift', [{ value: 0.5, hadRecentInput: true }]);
+    fresh.document.visibilityState = 'hidden';
+    fresh.listeners.visibilitychange();
+    assert.equal(fresh.calls.filter(({ body }) => body.x === 1).length, 0);
+});
+
+test('stops running closest() once 30 clicks are buffered and bounds label() DOM traversal', () => {
+    const { listeners, __footfallTest } = loadTracker({ dataset: { site: 'site-id', heatmaps: '' } });
+    let closestCalls = 0;
+    const el = { tagName: 'BUTTON', id: 'b', classList: [], textContent: 'Go', getAttribute: () => null, parentElement: null };
+    for (let i = 0; i < 40; i++) {
+        listeners.click({
+            target: { closest: (sel) => { if (sel.includes('data-umami-event')) return null; closestCalls++; return el; } },
+            pageX: 10, pageY: 10, timeStamp: i * 2000,
+        });
+    }
+    assert.equal(closestCalls, 30, 'Heatmap click handler must check the 30-click cap before running closest().');
+
+    // Bounded label() traversal on a DOM-like tree must stop after 40 chars without reading el.textContent or inputs.
+    let readWholeTextContent = false;
+    let visitedTail = false;
+    const container = {
+        tagName: 'MAIN',
+        getAttribute: () => null,
+        get textContent() { readWholeTextContent = true; return 'should not read'; },
+        childNodes: [
+            { nodeType: 1, tagName: 'TEXTAREA', getAttribute: () => null, childNodes: [{ nodeType: 3, nodeValue: 'secret typed text' }] },
+            { nodeType: 3, nodeValue: '  Hello   world, this heading is longer than forty characters in total  ' },
+            { get nodeType() { visitedTail = true; return 3; }, nodeValue: 'never reached' },
+        ],
+    };
+    assert.equal(__footfallTest.label(container), 'Hello world, this heading is longer than');
+    assert.equal(readWholeTextContent, false);
+    assert.equal(visitedTail, false);
+});

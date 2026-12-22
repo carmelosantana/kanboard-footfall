@@ -31,23 +31,26 @@
                 // An unparseable referrer supplies no attribution.
             }
         }
-        const query = new URLSearchParams(loc.search);
-        const source = query.get('utm_source');
-        if (source) {
-            hit.q = source;
-        }
-        const utm = {};
-        for (const key of UTM) {
-            if (query.get('utm_' + key)) {
-                utm[key] = query.get('utm_' + key);
+        if (loc.search) {
+            const query = new URLSearchParams(loc.search);
+            const source = query.get('utm_source');
+            if (source) {
+                hit.q = source;
             }
-        }
-        if (Object.keys(utm).length) {
-            hit.u = utm;
-        }
-        // Only that a paid click id was present, never its value.
-        if (CLICK_IDS.some((key) => query.has(key))) {
-            hit.k = 1;
+            const utm = {};
+            for (const key of UTM) {
+                const val = query.get('utm_' + key);
+                if (val) {
+                    utm[key] = val;
+                }
+            }
+            if (Object.keys(utm).length) {
+                hit.u = utm;
+            }
+            // Only that a paid click id was present, never its value.
+            if (CLICK_IDS.some((key) => query.has(key))) {
+                hit.k = 1;
+            }
         }
         if (env) {
             if (env.lang) {
@@ -116,14 +119,41 @@
         return (part(parent) + '>' + own).slice(0, 160);
     }
 
-    /** Visible text of a link or button, never what someone typed. */
-    function label(el) {
+    const UNSAFE_TEXT = /^(INPUT|TEXTAREA|SELECT|SCRIPT|STYLE)$/;
+
+    function isEditable(el) {
         const editable = el.getAttribute?.('contenteditable');
-        if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (editable != null && editable !== 'false')) {
+        return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (editable != null && editable !== 'false');
+    }
+
+    /** Visible text of a link or button, never what someone typed. Stops after 40 chars on large containers. */
+    function label(el) {
+        if (isEditable(el)) {
             return '';
         }
-        const text = el.getAttribute?.('aria-label') || el.textContent || '';
-        return text.replace(/\s+/g, ' ').trim().slice(0, 40);
+        const aria = el.getAttribute?.('aria-label');
+        if (aria) {
+            return aria.replace(/\s+/g, ' ').trim().slice(0, 40);
+        }
+        if (!el.childNodes) {
+            return (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+        }
+        let out = '';
+        const stack = [...el.childNodes].reverse();
+        while (stack.length && out.length <= 41) {
+            const node = stack.pop();
+            if (node?.nodeType === 3) {
+                const s = String(node.nodeValue || '').replace(/\s+/g, ' ');
+                if (s !== ' ' || out) {
+                    out += s;
+                }
+            } else if (node?.nodeType === 1 && !UNSAFE_TEXT.test(node.tagName) && !isEditable(node) && node.childNodes) {
+                for (let i = node.childNodes.length - 1; i >= 0; i--) {
+                    stack.push(node.childNodes[i]);
+                }
+            }
+        }
+        return out.replace(/\s+/g, ' ').trim().slice(0, 40);
     }
 
     function start() {
@@ -195,12 +225,30 @@
         let clicks = [];
         let band;
         let page = location.pathname;
+        let scrollPending = heatmaps;
+        let scrollRaf = 0;
         const recent = [];
+        const observers = [];
+
+        function sampleScroll() {
+            scrollPending = false;
+            const root = document.documentElement;
+            const depth = Math.min(10, Math.floor(((window.scrollY + window.innerHeight) / (root.scrollHeight || 1)) * 10));
+            band = Math.max(band ?? 0, depth);
+        }
 
         function flush() {
+            if (scrollRaf) {
+                cancelAnimationFrame(scrollRaf);
+                scrollRaf = 0;
+            }
+            if (heatmaps && scrollPending) {
+                sampleScroll();
+            }
             const body = { s: site, h: location.hostname, p: page, x: 1 };
             if (Object.keys(vitals).length) {
                 body.v = vitals;
+                observers.splice(0).forEach((obs) => obs.disconnect?.());
             }
             if (heatmaps && clicks.length) {
                 body.c = clicks;
@@ -218,7 +266,9 @@
 
         function measure(type, read) {
             try {
-                new PerformanceObserver((list) => read(list.getEntries())).observe({ type, buffered: true, durationThreshold: 40 });
+                const obs = new PerformanceObserver((list) => read(list.getEntries(), obs));
+                obs.observe({ type, buffered: true, durationThreshold: 40 });
+                observers.push(obs);
             } catch {
                 // Older browsers lack some entry types.
             }
@@ -226,15 +276,26 @@
         let shift = 0;
         measure('largest-contentful-paint', (entries) => { vitals.lcp = Math.round(entries[entries.length - 1].startTime); });
         measure('layout-shift', (entries) => {
+            let changed = false;
             for (const entry of entries) {
-                shift += entry.hadRecentInput ? 0 : entry.value;
+                if (!entry.hadRecentInput) {
+                    shift += entry.value;
+                    changed = true;
+                }
             }
-            vitals.cls = Math.round(shift * 10000) / 10000;
+            if (changed) {
+                vitals.cls = Math.round(shift * 10000) / 10000;
+            }
         });
-        measure('paint', (entries) => {
+        measure('paint', (entries, obs) => {
             const paint = entries.find((entry) => entry.name === 'first-contentful-paint');
             if (paint) {
                 vitals.fcp = Math.round(paint.startTime);
+                obs.disconnect?.();
+                const idx = observers.indexOf(obs);
+                if (idx !== -1) {
+                    observers.splice(idx, 1);
+                }
             }
         });
         measure('event', (entries) => {
@@ -260,8 +321,11 @@
         });
         if (heatmaps) {
             document.addEventListener('click', (event) => {
+                if (clicks.length >= 30) {
+                    return;
+                }
                 const el = event.target?.closest?.(TARGET) || event.target;
-                if (!el?.tagName || clicks.length >= 30) {
+                if (!el?.tagName) {
                     return;
                 }
                 const root = document.documentElement;
@@ -278,13 +342,25 @@
                     same >= 3 ? 1 : 0,
                 ]);
             }, true);
-            const scrolled = () => {
-                const root = document.documentElement;
-                const depth = Math.min(10, Math.floor(((window.scrollY + window.innerHeight) / (root.scrollHeight || 1)) * 10));
-                band = Math.max(band ?? 0, depth);
+            const onScroll = () => {
+                if (band === 10) {
+                    return;
+                }
+                scrollPending = true;
+                if (typeof requestAnimationFrame === 'function') {
+                    if (!scrollRaf) {
+                        scrollRaf = requestAnimationFrame(() => {
+                            scrollRaf = 0;
+                            if (scrollPending) {
+                                sampleScroll();
+                            }
+                        });
+                    }
+                } else {
+                    sampleScroll();
+                }
             };
-            window.addEventListener('scroll', scrolled, { passive: true });
-            scrolled();
+            window.addEventListener('scroll', onScroll, { passive: true });
         }
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {

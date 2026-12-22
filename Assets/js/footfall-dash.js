@@ -6,18 +6,34 @@
 	var root = document.getElementById('footfall');
 	if (!root) return;
 
-	var frame = 0;
+	var frame = 0, cache = new WeakMap();
+	var ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 	var esc = function (v) {
-		return String(v).replace(/[&<>"']/g, function (c) {
-			return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-		});
+		return String(v).replace(/[&<>"']/g, function (c) { return ENT[c]; });
 	};
 
 	// Chart readout
 
+	function meta(plot) {
+		var m = cache.get(plot);
+		if (!m) {
+			m = {
+				data: JSON.parse(plot.dataset.chart),
+				rows: plot.parentNode.querySelectorAll('.ff-alt tr'),
+				cross: plot.querySelector('.ff-cross'),
+				tip: plot.querySelector('.ff-tip'),
+				i: -1,
+			};
+			cache.set(plot, m);
+		}
+		return m;
+	}
+
 	function point(plot, i) {
-		var data = JSON.parse(plot.dataset.chart), rows = plot.parentNode.querySelectorAll('.ff-alt tr');
-		var cross = plot.querySelector('.ff-cross'), tip = plot.querySelector('.ff-tip');
+		var m = meta(plot);
+		if (m.i === i) return;
+		m.i = i;
+		var data = m.data, rows = m.rows, cross = m.cross, tip = m.tip;
 		cross.hidden = tip.hidden = i < 0;
 		plot.dataset.i = i;
 		if (i < 0 || !rows[i + 1]) return;
@@ -34,18 +50,27 @@
 			+ (data.a && data.a[i] ? '<em>' + esc(data.a[i]) + '</em>' : '');
 	}
 
+	var pendingPlot = null, pendingX = 0;
 	root.addEventListener('pointermove', function (ev) {
 		var plot = ev.target.closest && ev.target.closest('.ff-plot');
 		if (!plot) return;
-		var box = plot.firstChild.getBoundingClientRect(), n = JSON.parse(plot.dataset.chart).y.length;
-		var i = Math.round(Math.min(1, Math.max(0, (ev.clientX - box.left) / box.width)) * (n - 1));
-		cancelAnimationFrame(frame);
-		frame = requestAnimationFrame(function () { point(plot, i); });
+		pendingPlot = plot;
+		pendingX = ev.clientX;
+		if (frame) return;
+		frame = requestAnimationFrame(function () {
+			frame = 0;
+			var p = pendingPlot;
+			if (!p) return;
+			var m = meta(p), box = p.firstChild.getBoundingClientRect(), n = m.data.y.length;
+			var i = Math.round(Math.min(1, Math.max(0, (pendingX - box.left) / box.width)) * (n - 1));
+			point(p, i);
+		});
 	});
 
 	function leave(ev) {
 		if (!ev.target.classList || !ev.target.classList.contains('ff-plot')) return;
-		cancelAnimationFrame(frame);
+		if (frame) { cancelAnimationFrame(frame); frame = 0; }
+		pendingPlot = null;
 		point(ev.target, -1);
 	}
 	root.addEventListener('pointerleave', leave, true);
@@ -54,7 +79,7 @@
 	root.addEventListener('keydown', function (ev) {
 		var plot = ev.target.closest && ev.target.closest('.ff-plot');
 		if (!plot) return;
-		var last = JSON.parse(plot.dataset.chart).y.length - 1, i = plot.dataset.i >= 0 ? +plot.dataset.i : last + 1;
+		var m = meta(plot), last = m.data.y.length - 1, i = m.i >= 0 ? m.i : last + 1;
 		var next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: last, Escape: -1 }[ev.key];
 		if (next === undefined) return;
 		ev.preventDefault();
@@ -62,6 +87,9 @@
 	});
 
 	// Realtime: poll every 15 seconds while the card is on screen and the tab is visible.
+
+	var nowCard = document.getElementById('ff-now');
+	if (!nowCard || !root.dataset.live) return;
 
 	var paused = false, busy = false;
 	root.addEventListener('click', function (ev) {
@@ -82,14 +110,19 @@
 		var now = document.getElementById('ff-now');
 		if (!now) return;
 		var peak = Math.max.apply(null, [1].concat(rt.per_minute));
-		var mins = rt.per_minute.map(function (v) { return '<i style="--h:' + Math.round((100 * v) / peak) + '%"></i>'; }).join('');
+		var heights = rt.per_minute.map(function (v) { return Math.round((100 * v) / peak) + '%'; });
 		var feed = rt.recent.slice(0, 6).map(function (h) {
 			return '<li><span class="ff-k' + (h.kind === 'event' ? ' ev' : '') + '">' + (h.kind === 'event' ? esc(h.name) : 'view') + '</span>'
 				+ '<span class="ff-lab">' + esc(h.path) + '</span><small>' + esc(h.country || '–') + ' · ' + esc(h.device) + ' · ' + ago(h.ago) + '</small></li>';
 		}).join('');
 		requestAnimationFrame(function () {
 			now.querySelector('[data-live=active]').textContent = rt.active.toLocaleString();
-			now.querySelector('[data-live=mins]').innerHTML = mins;
+			var minsEl = now.querySelector('[data-live=mins]');
+			if (minsEl.children && minsEl.children.length === heights.length) {
+				for (var j = 0; j < heights.length; j++) minsEl.children[j].style.setProperty('--h', heights[j]);
+			} else {
+				minsEl.innerHTML = heights.map(function (h) { return '<i style="--h:' + h + '"></i>'; }).join('');
+			}
 			now.querySelector('[data-live=feed]').innerHTML = feed;
 		});
 	}
