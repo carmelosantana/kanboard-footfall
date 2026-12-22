@@ -52,6 +52,28 @@ test('a recording leaves the browser without query strings, attributes, comments
     assert.deepEqual(plain(r.seen[5].data), { source: 2, type: 2, id: 2, x: 1, y: 2 });
 });
 
+const CASES = JSON.parse(readFileSync(new URL('../Support/replay-css.json', import.meta.url), 'utf8'));
+test('stylesheets keep their layout and lose every text and address', () => {
+    for (const [css, clean] of CASES) {
+        const r = wrap();
+        r.emit({ type: 2, timestamp: 1, data: { node: { type: 0, id: 1, childNodes: [{ type: 2, id: 2, tagName: 'style', attributes: { _cssText: css }, childNodes: [{ type: 3, id: 3, textContent: css }] }] } } });
+        r.emit({ type: 3, timestamp: 2, data: { source: 8, id: 2, adds: [{ rule: css, index: 0 }], replaceSync: css } });
+        r.emit({ type: 3, timestamp: 3, data: { source: 15, id: 1, styles: [{ styleId: 1, rules: [{ rule: css, index: 0 }] }], styleIds: [1] } });
+        r.emit({ type: 3, timestamp: 4, data: { source: 0, texts: [{ id: 3, value: css }] } });
+        const [full, rule, adopted, text] = plain(r.seen.map((e) => e.data));
+        const style = full.node.childNodes[0];
+        assert.deepEqual([style.attributes._cssText, style.childNodes[0].textContent, rule.adds[0].rule, rule.replaceSync, adopted.styles[0].rules[0].rule, text.texts[0].value], Array(6).fill(clean), css);
+    }
+    const r = wrap();
+    r.emit({ type: 3, timestamp: 1, data: { source: 13, id: 2, index: [0], set: { property: '--user', value: 'Alice SECRET' } } });
+    r.emit({ type: 3, timestamp: 1, data: { source: 13, id: 2, index: [0], set: { property: 'color', value: 'red', priority: 'important' } } });
+    r.emit({ type: 3, timestamp: 1, data: { source: 0, attributes: [{ id: 2, attributes: { style: { '--user': ['Alice SECRET', ''], '--c': 'red', content: '"SECRET"', color: ['red', 'important'], top: false } } }] } });
+    const [custom, normal, inline] = plain(r.seen.map((e) => e.data));
+    assert.deepEqual(custom.set, { property: '--user', value: '' });
+    assert.deepEqual(normal.set, { property: 'color', value: 'red', priority: 'important' });
+    assert.deepEqual(inline.attributes[0].attributes.style, { '--user': ['', ''], '--c': 'red', content: '""', color: ['red', 'important'], top: false });
+});
+
 test('an event it cannot read is dropped, not sent as it is', () => {
     const r = wrap();
     r.emit({ type: 2, timestamp: 1, data: { get node() { throw new Error('x'); } } });

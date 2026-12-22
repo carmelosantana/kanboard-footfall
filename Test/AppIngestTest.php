@@ -92,7 +92,36 @@ final class AppIngestTest extends FootfallTestCase
         foreach (range(1, 30) as $i) {
             $this->send(['events' => $old, 'system' => ['model' => 'M'.$i]]);
         }
-        $this->assertSame(Limits::SENDER_PER_MINUTE, $this->container['db']->table('footfall_events')->count(), 'One address, whatever device it claims.');
+        // 100 arrived from the first device (60 kept), so the address had 200 left.
+        $this->assertSame(260, $this->container['db']->table('footfall_events')->count(), 'One address, whatever device it claims.');
+    }
+
+    public function testRefusedRequestsLeaveNoLimiterRowsBehind(): void
+    {
+        $one = [['type' => 'screen', 'name' => '/feed']];
+        $db = $this->container['db'];
+        foreach (range(1, 400) as $i) {
+            $this->send(['events' => $one, 'system' => ['appVersion' => '1.'.$i]]);
+        }
+        $this->assertSame(Limits::SENDER_PER_MINUTE, $db->table('footfall_events')->count());
+        $this->assertLessThanOrEqual(Limits::SENDER_PER_MINUTE + 2, $db->table('footfall_rate')->count(), 'One row per admitted device, one for the address, one for the site.');
+
+        foreach (range(1, 700) as $i) {
+            $this->container['footfallUmami']->handle('POST', '/api/app', [], json_encode(['events' => $one]), ['HTTP_APP_KEY' => $this->key, 'HTTP_USER_AGENT' => 'okhttp/4.12'],
+                '203.0.'.intdiv($i, 250).'.'.($i % 250 + 1), self::NOW);
+        }
+        $this->assertSame(Limits::SITE_PER_MINUTE, $db->table('footfall_events')->count());
+        $this->assertLessThanOrEqual(2 * Limits::SITE_PER_MINUTE + 2, $db->table('footfall_rate')->count(), 'Once the site is full, new addresses add nothing.');
+    }
+
+    public function testAnIpv6NetworkIsOneSender(): void
+    {
+        $ingest = $this->container['footfallIngest'];
+        $sender = fn (string $ip): string => $ingest->sender($this->appId, $ip, self::NOW);
+        $this->assertSame($sender('2001:db8:1:2::1'), $sender('2001:db8:1:2:ffff::9'));
+        $this->assertNotSame($sender('2001:db8:1:2::1'), $sender('2001:db8:1:3::1'));
+        $this->assertNotSame($sender('::ffff:198.51.100.1'), $sender('::ffff:198.51.100.2'));
+        $this->assertNotSame($sender('198.51.100.1'), $sender('198.51.100.2'));
     }
 
     /** @return array{int, mixed} */

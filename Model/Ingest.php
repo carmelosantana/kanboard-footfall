@@ -242,7 +242,8 @@ class Ingest extends Base
         if (!$this->hasVisit($siteId, $this->visitor($siteId, $ip, $userAgent, $now), $now)) {
             return 'body';
         }
-        return $this->footfallRate->take($siteId, 'beacon', $this->sender($siteId, $ip, $now), $now, 1, Limits::BEACONS_PER_MINUTE) === 1
+        return !$this->footfallRate->spent($siteId, 'beacon', $now, Limits::SITE_PER_MINUTE)
+            && $this->footfallRate->take($siteId, 'beacon', $this->sender($siteId, $ip, $now), $now, 1, Limits::BEACONS_PER_MINUTE) === 1
             && $this->footfallRate->take($siteId, 'beacon', '', $now, 1, Limits::SITE_PER_MINUTE) === 1 ? null : 'rate';
     }
 
@@ -253,9 +254,13 @@ class Ingest extends Base
         return $rules !== [] && (Normalize::excluded($path, $rules) || Normalize::excludedCountry($this->footfallLookup->country($ip, $server), $rules));
     }
 
-    /** Who a budget belongs to: the address alone, so changing the user agent does not start a new one. */
+    /** Who a budget belongs to: the address alone (an IPv6 /64), so changing the user agent does not start a new one. */
     public function sender(int $siteId, string $ip, int $now): string
     {
+        $bytes = str_contains($ip, ':') ? @inet_pton($ip) : false;
+        if ($bytes !== false && !str_starts_with($bytes, str_repeat("\0", 10)."\xff\xff")) {
+            $ip = bin2hex(substr($bytes, 0, 8));
+        }
         return $this->visitor($siteId, $ip, "\0sender", $now);
     }
 

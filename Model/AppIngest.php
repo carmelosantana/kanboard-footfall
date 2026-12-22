@@ -74,10 +74,15 @@ final class AppIngest extends Base
     /** How many of a batch fit the budgets of the site, the address and the device, counted by arrival. */
     private function budget(int $siteId, string $userAgent, string $ip, int $n, int $now): int
     {
+        $rate = $this->footfallRate;
+        if ($rate->spent($siteId, 'app', $now, Limits::SITE_PER_MINUTE)) {
+            return 0;
+        }
+        // The app claims its own device, so the address is counted first: a refused address starts no device rows.
         $ingest = $this->footfallIngest;
-        $n = $this->footfallRate->take($siteId, 'device', $ingest->visitor($siteId, $ip, $userAgent, $now), $now, $n, Limits::VISITOR_PER_MINUTE);
-        $n = $n === 0 ? 0 : $this->footfallRate->take($siteId, 'sender', $ingest->sender($siteId, $ip, $now), $now, $n, Limits::SENDER_PER_MINUTE);
-        return $n === 0 ? 0 : $this->footfallRate->take($siteId, 'app', '', $now, $n, Limits::SITE_PER_MINUTE);
+        $n = $rate->take($siteId, 'sender', $ingest->sender($siteId, $ip, $now), $now, $n, Limits::SENDER_PER_MINUTE);
+        $n = $n === 0 ? 0 : $rate->take($siteId, 'device', $ingest->visitor($siteId, $ip, $userAgent, $now), $now, $n, Limits::VISITOR_PER_MINUTE);
+        return $n === 0 ? 0 : $rate->take($siteId, 'app', '', $now, $n, Limits::SITE_PER_MINUTE);
     }
 
     /** One screen or event as Ingest::store() takes it, or null when it is malformed. */

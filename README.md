@@ -142,8 +142,8 @@ Recording uses [rrweb](https://github.com/rrweb-io/rrweb) 2.4.1 (MIT), shipped w
 `Assets/vendor/rrweb` and loaded only on consent.
 
 - All text and every input is masked in the browser; images, video, audio, canvas, SVG and iframes are not recorded.
-  Addresses lose their query string and fragment, and only attributes needed for layout are kept. The same cleaning
-  runs again when a recording is read.
+  Addresses lose their query string and fragment, and only attributes needed for layout are kept. Stylesheets lose
+  every string, address, font and comment. The same cleaning runs again when a recording is read.
   Do Not Track, Global Privacy Control and bots are refused, as is a visitor Footfall has not counted.
 - The replay sample (percent of consenting visits) is set per site. Caps: 48 KB per chunk, 2 MB or 400 chunks per
   recording, 200 recordings per site per day; recording stops when the server has less than 256 MB free.
@@ -211,7 +211,7 @@ someone can send made-up hits for your site. Footfall bounds the damage, not the
 site per minute and 60 per visitor per minute (counted without a lock, so a burst can overshoot slightly),
 request bodies up to 8 KB (16 KB on the Umami endpoints; 100 items per Umami batch, 25 per app batch), and anything from another domain
 dropped. Apps are limited by when their events arrive, not by the time they claim: 60 a minute per device, 300 per
-address and 600 per site. Page-leave beacons and Umami performance reports are limited to 60 a minute per address and
+address (an IPv6 /64 counts as one) and 600 per site. Page-leave beacons and Umami performance reports are limited to 60 a minute per address and
 600 per site. PHP and your proxy bound the request before Footfall sees it (`post_max_size`, a proxy body limit). It suits personal and small-business sites; a
 high-traffic property needs a dedicated analytics service.
 

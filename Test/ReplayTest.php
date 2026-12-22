@@ -209,6 +209,22 @@ final class ReplayTest extends FootfallTestCase
         $this->assertStringNotContainsString('data-replay', $tag());
     }
 
+    public function testPlaybackCleansStylesheetsAsTheRecorderDoes(): void
+    {
+        $scrub = new \Kanboard\Plugin\Footfall\Model\ReplayScrub();
+        foreach (json_decode((string) file_get_contents(__DIR__.'/Support/replay-css.json'), true, 8, JSON_THROW_ON_ERROR) as [$css, $clean]) {
+            $style = ['type' => 2, 'id' => 2, 'tagName' => 'style', 'attributes' => ['_cssText' => $css], 'childNodes' => [['type' => 3, 'id' => 3, 'textContent' => $css]]];
+            $node = $scrub->event(['type' => 2, 'timestamp' => 1, 'data' => ['node' => $style]])['data']['node'];
+            $rule = $scrub->event(['type' => 3, 'timestamp' => 1, 'data' => ['source' => 8, 'id' => 2, 'adds' => [['rule' => $css, 'index' => 0]]]])['data'];
+            $adopted = $scrub->event(['type' => 3, 'timestamp' => 1, 'data' => ['source' => 15, 'id' => 1, 'styles' => [['styleId' => 1, 'rules' => [['rule' => $css]]]]]])['data'];
+            $this->assertSame(array_fill(0, 4, $clean), [$node['attributes']['_cssText'], $node['childNodes'][0]['textContent'], $rule['adds'][0]['rule'], $adopted['styles'][0]['rules'][0]['rule']], $css);
+        }
+        $set = $scrub->event(['type' => 3, 'timestamp' => 1, 'data' => ['source' => 13, 'id' => 2, 'set' => ['property' => '--user', 'value' => 'Alice SECRET']]])['data']['set'];
+        $this->assertSame(['property' => '--user', 'value' => ''], $set);
+        $inline = $scrub->event(['type' => 3, 'timestamp' => 1, 'data' => ['source' => 0, 'attributes' => [['id' => 2, 'attributes' => ['style' => ['--user' => ['Alice SECRET', ''], '--c' => 'red', 'content' => '"SECRET"', 'top' => false]]]]]])['data'];
+        $this->assertSame(['--user' => ['', ''], '--c' => 'red', 'content' => '""', 'top' => false], $inline['attributes'][0]['attributes']['style']);
+    }
+
     private function replay(bool $on): void
     {
         $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['replay' => $on]));

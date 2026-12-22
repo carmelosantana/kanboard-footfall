@@ -1,0 +1,20 @@
+[
+  [".name::after { content: \"Alice Secret\" }", ".name::after { content: \"\" }"],
+  [".a{background-image:image-set(\"https://example.com/avatar?token=SECRET#private\" 1x)}", ".a{background-image:image-set(\"\" 1x)}"],
+  [".a{background:url( \"/i?t=SECRET\" ) red}", ".a{background:none red}"],
+  [".a{background:url(/i'b?t=SECRET);content:'SECRET'}", ".a{background:none;content:\"\"}"],
+  [".a{background:u\\72l(/SECRET)}", ".a{background:none}"],
+  [".a{background:\\75 rl(/SECRET", ".a{background:none"],
+  ["@import \"/x?t=SECRET\" screen;.a{top:0}", ".a{top:0}"],
+  ["@font-face{font-family:SECRET;src:url(x)}.a{top:0}", ".a{top:0}"],
+  ["/* SECRET */.a{top:0}/* rr_split */.b{top:0}", ".a{top:0}/* rr_split */.b{top:0}"],
+  [".a{content:'it\\'s SECRET' attr(x)}", ".a{content:\"\" attr(x)}"],
+  [".a{content:\"SECRET", ".a{content:\"\""],
+  ["[title=\"SECRET\"],[title=SECRET],[data-x^='SECRET']{top:0}", "[title=\"\"],[title=\"\"],[data-x^=\"\"]{top:0}"],
+  ["[type=\"checkbox\"],[class*='col-'],[dir=rtl]{top:0}", "[type=\"checkbox\"],[class*='col-'],[dir=rtl]{top:0}"],
+  [":root{--user:Alice SECRET;--c:#123456;--gap:calc(1rem + 2px);--hi:var(--c, red);--f:oklch(50% .1 20)}", ":root{;--c:#123456;--gap:calc(1rem + 2px);--hi:var(--c, red);--f:oklch(50% .1 20)}"],
+  [":root{--phone:5551234567;--mail:alice@example.com;--j:{\"n\":\"SECRET\"};--b:none}", ":root{;;;--b:none}"],
+  ["#user-1234567 .x-99999{color:#123456;z-index:99999}", "#user- .x-{color:#123456;z-index:99999}"],
+  [".md\\:flex,.\\32xl\\:p-1{display:grid;grid-template-areas:\"a b\" \"c d\"}", ".md\\:flex,.\\32xl\\:p-1{display:grid;grid-template-areas:\"\" \"\"}"],
+  ["@media (min-width:40em){.a:hover{transform:translate(-50%,0)}}", "@media (min-width:40em){.a:hover{transform:translate(-50%,0)}}"]
+]
