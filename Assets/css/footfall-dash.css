@@ -62,7 +62,7 @@
 .ff-rate.ok i { background: var(--ff-warn); }
 .ff-rate.poor i { background: var(--ff-bad); }
 
-.ff-tag, .ff-rage { display: inline-block; margin-right: 4px; padding: 0 6px; border: 1px solid var(--ff-line); border-radius: 4px; font-size: 12px; line-height: 1.5; }
+.ff-rage { display: inline-block; margin-right: 4px; padding: 0 6px; border: 1px solid var(--ff-line); border-radius: 4px; font-size: 12px; line-height: 1.5; }
 .ff-rage { border-color: currentColor; color: var(--ff-bad); font-weight: 600; white-space: nowrap; }
 .ff-rage i { margin-right: 3px; }
 
@@ -268,10 +268,9 @@
 .ff-t tbody th small, .ff-t tbody th .ff-row + code { display: block; padding: 0 8px 5px; overflow: hidden; text-overflow: ellipsis; }
 .ff-t tbody th > .ff-lab { display: block; padding: 6px 8px 0; }
 .ff-t tr.on > * { background: var(--ff-soft); }
-.ff-t td:has(.ff-rage, .ff-tag) { white-space: normal; }
+.ff-t td:has(.ff-rage) { white-space: normal; }
 #ff-replay .ff-t :is(th, td) { padding: 7px 14px 7px 0; text-align: left; }
 #ff-replay .ff-t th:first-child { width: auto; max-width: none; padding-left: 8px; }
-#ff-replay .ff-t th .ff-tag { margin-left: 8px; }
 
 .ff-row { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; margin: 2px 0; padding: 5px 8px; border-radius: 5px; }
 .ff-bar { position: absolute; inset: 0 auto 0 0; width: var(--w); border-radius: 5px; background: color-mix(in oklab, var(--chart-1) 15%, transparent); transform-origin: left; }
@@ -361,7 +360,6 @@ a.ff-row[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ff-fg); font-weight
 #ff-page .b { fill: color-mix(in oklab, var(--foreground) 17%, transparent); }
 #ff-page .c { fill: var(--accent); opacity: .75; }
 #ff-page .d { fill: none; stroke: color-mix(in oklab, var(--foreground) 26%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.ff-fold { position: absolute; left: 0; right: 0; padding: 1px 6px 0; border-top: 2px dashed var(--ff-fg); font-size: 10.5px; font-weight: 600; text-align: right; }
 .ff-reach { display: grid; grid-template-rows: repeat(10, 1fr); gap: 2px; width: 42px; }
 .ff-reach li { display: grid; place-items: center; border-radius: 3px; background: color-mix(in oklab, var(--chart-3) calc(var(--v) * .55), var(--ff-soft)); font-size: 11px; font-weight: 600; }
 
@@ -381,29 +379,6 @@ a.ff-row[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ff-fg); font-weight
 .ff-url { display: flex; align-items: center; gap: 5px; padding: 7px 10px; border-bottom: 1px solid var(--ff-line); background: var(--ff-soft); }
 .ff-url i { width: 8px; height: 8px; border-radius: 50%; background: var(--ff-rest); }
 .ff-url span { margin-left: 8px; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ff-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ff-shot { position: relative; aspect-ratio: 16 / 9; overflow: hidden; }
-.ff-shot .ff-sil { height: 430%; }
-.ff-cap { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); padding: 3px 9px; border-radius: 5px; background: var(--ff-fg); color: var(--ff-card); font-size: 12.5px; font-weight: 600; }
-.ff-pc { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.ff-time { color: var(--ff-dim); }
-.ff-time b { color: var(--ff-fg); }
-.ff-chk { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 13px; }
-.ff-track { position: relative; height: 34px; margin: 10px 8px 2px; }
-.ff-track input { position: absolute; left: -8px; right: -8px; bottom: 0; width: calc(100% + 16px); margin: 0; accent-color: var(--chart-1); }
-.ff-track .idle { position: absolute; bottom: 4px; height: 10px; border-radius: 2px; pointer-events: none; }
-.idle { background: repeating-linear-gradient(135deg, var(--ff-rest) 0 2px, transparent 2px 5px); }
-.ff-track .mk { position: absolute; top: 2px; margin-left: -4.5px; }
-.mk { display: inline-block; flex: none; width: 9px; height: 9px; background: var(--ff-fg); }
-.mk.click { border-radius: 50%; background: var(--chart-1); }
-.mk.rage { background: var(--ff-bad); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-.mk.event { background: var(--chart-3); transform: rotate(45deg) scale(.85); }
-.ff-legend .idle { width: 18px; height: 9px; }
-.ff-deck .ff-legend { font-size: 12px; }
-.ff-marks { margin-top: 10px; max-height: 204px; overflow: auto; border-top: 1px solid var(--ff-line); }
-.ff-marks button { display: grid; grid-template-columns: 38px 10px 74px minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; padding: 5px 4px; border: 0; border-bottom: 1px solid var(--ff-soft); background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.ff-marks button:hover, .ff-marks button[aria-current] { background: var(--ff-soft); }
-.ff-marks button[aria-current] { font-weight: 650; }
-.ff-marks time { color: var(--ff-dim); }
 
 /* ---------- empty site and notes ---------- */
 
@@ -415,11 +390,6 @@ a.ff-row[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ff-fg); font-weight
 .ff-steps { counter-reset: step; margin-top: 10px; }
 .ff-steps > li { position: relative; padding: 0 0 16px 34px; counter-increment: step; }
 .ff-steps > li::before { content: counter(step); position: absolute; left: 0; top: -1px; display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--ff-line); border-radius: 50%; font-size: 12px; font-weight: 650; }
-.ff-code { margin: 8px 0; padding: 11px 12px; border-radius: var(--ff-r); background: var(--ff-soft); white-space: pre-wrap; word-break: break-all; }
-.ff-code code { color: var(--ff-fg); }
-.ff-copied { margin-left: 10px; font-size: 13px; color: var(--ff-dim); }
-.ff-wait { display: flex; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--ff-line); color: var(--ff-dim); }
-.ff-wait .ff-pulse { background: var(--ff-warn); }
 
 .ff-notes { margin-top: 20px; font-size: 13px; }
 .ff-notes dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 10px 0; max-width: 60em; }
@@ -458,7 +428,6 @@ a.ff-row[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ff-fg); font-weight
 	.ff-xs span:nth-child(even) { display: none; }
 	.ff-utc { display: none; }
 	.ff-pagewrap { max-width: 330px; }
-	.ff-chk { margin-left: 0; }
 }
 
 /* ---------- motion, only when welcome ---------- */
