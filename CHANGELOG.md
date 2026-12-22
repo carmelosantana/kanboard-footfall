@@ -25,6 +25,9 @@
 - Ignore chosen paths or countries per site.
 - The MCP tool `footfall_stats` can compare periods and filter.
 - Faster ingest and heatmap writes: one transaction and far fewer queries per batch.
+- Faster reads: rolled days are never re-read from raw hits, a filtered window is read once per page, the
+  all-sites page reads every site together, and top lists over JSON-RPC and MCP read all days at once.
+- The rail and realtime views work on PostgreSQL.
 
 ## 1.0.0 — 2026-12-19
 
