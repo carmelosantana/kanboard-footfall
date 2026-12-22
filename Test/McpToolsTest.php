@@ -299,6 +299,44 @@ final class McpToolsTest extends FootfallTestCase
         $this->assertSame([['label' => 'Firefox', 'views' => 2, 'visitors' => 2]], $top['rows']);
     }
 
+    public function testSummaryComparesAndBothNarrowByFilters(): void
+    {
+        [$project, $site] = $this->site();
+        $now = time();
+        $this->pageView($site, $now - 60);
+        $this->pageView($site, $now - 8 * self::DAY);
+        $this->assertTrue($this->container['db']->table('footfall_events')->insert([
+            'site_id' => $site, 'ts' => $now - 30, 'day' => (int) gmdate('Ymd', $now - 30), 'visitor' => str_repeat('c', 32), 'visit' => str_repeat('c', 16),
+            'kind' => 0, 'path' => '/pricing', 'name' => '', 'source' => '', 'device' => 'mobile', 'browser' => 'Safari', 'country' => '',
+        ]));
+        $this->asManager($project);
+
+        $week = $this->call('siteSummary', ['site_id' => $site, 'compare' => 'prev']);
+        $this->assertSame([2, 2], [$week['totals']['views'], $week['totals']['visitors']]);
+        $this->assertSame(['mode' => 'prev', 'views' => 1, 'visitors' => 1], array_intersect_key($week['compare'], array_flip(['mode', 'views', 'visitors'])));
+        $this->assertSame(100.0, $week['compare']['change']['views'], 'Two views against one is +100%.');
+        $this->assertArrayHasKey('bounce_rate', $week['totals'], 'The visit-aware figures come along.');
+        $this->assertCount(7, $week['series']);
+
+        $safari = $this->call('siteSummary', ['site_id' => $site, 'filters' => ['browser' => 'Safari']]);
+        $this->assertSame(1, $safari['totals']['views']);
+        $this->assertSame(['browser' => 'Safari'], $safari['filters']);
+        $top = $this->call('siteTop', ['site_id' => $site, 'dimension' => 'path', 'filters' => ['device' => 'desktop']]);
+        $this->assertSame([['label' => '/article', 'views' => 1, 'visitors' => 1, 'visits' => 1]], $top['rows']);
+
+        $manifest = json_decode((string) file_get_contents(__DIR__.'/../mcp-tools.json'), true);
+        $this->assertSame(array_keys(\Kanboard\Plugin\Footfall\Model\Query::FILTERS), $manifest['tools'][0]['argumentSchemas']['filters']['propertyNames']['enum'], 'The manifest lists the filters the report knows.');
+
+        foreach ([['filters' => ['nope' => 'x']], ['filters' => ['browser' => ['x']]], ['compare' => 'lastweek']] as $bad) {
+            try {
+                $this->call('siteSummary', ['site_id' => $site] + $bad);
+                $this->fail('Expected a refusal for '.json_encode($bad));
+            } catch (\InvalidArgumentException $error) {
+                $this->assertNotSame('', $error->getMessage());
+            }
+        }
+    }
+
     // Catches: losing the DB-IP credit its licence asks for, or crediting it for another source or table.
     public function testCountryRowsCarryTheDatabaseCredit(): void
     {
