@@ -77,6 +77,7 @@ final class Plugin extends Base
 
         $this->applicationAccessMap->add('FootfallCollectController', 'collect', Role::APP_PUBLIC);
         $this->applicationAccessMap->add('FootfallUmamiController', 'api', Role::APP_PUBLIC);
+        $this->applicationAccessMap->add('FootfallShareController', ['show', 'live'], Role::APP_PUBLIC);
         $this->applicationAccessMap->add('FootfallKeyController', '*', Role::APP_USER);
         $this->applicationAccessMap->add('FootfallGlobalController', '*', Role::APP_USER);
         $this->routeUmami();

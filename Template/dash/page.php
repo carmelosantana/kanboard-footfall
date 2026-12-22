@@ -35,7 +35,7 @@ $views = ['brief' => t('Brief'), 'acquisition' => t('Acquisition'), 'content' =>
             <p class="ff-sub">
                 <span class="ff-state" data-state="<?= $pill ?>"><?= $pillText ?></span>
                 <?php if (($site['kind'] ?? 'web') === 'app'): ?>
-                    <?= t('App') ?> · <code><?= $d->e($site['app_key']) ?></code>
+                    <?= t('App') ?><?php if (empty($shared)): ?> · <code><?= $d->e($site['app_key']) ?></code><?php endif ?>
                 <?php else: ?>
                     <?= $d->e($site['domain']) ?>
                 <?php endif ?>
@@ -117,10 +117,12 @@ $views = ['brief' => t('Brief'), 'acquisition' => t('Acquisition'), 'content' =>
             <?php endif ?>
             <p><?= t('All days and hours are UTC.') ?></p>
         </details>
-        <details class="ff-notes">
-            <summary><?= t('Setup') ?></summary>
-            <?= $this->render('Footfall:analytics/setup', ['site' => $site]) ?>
-        </details>
+        <?php if (empty($shared)): ?>
+            <details class="ff-notes">
+                <summary><?= t('Setup') ?></summary>
+                <?= $this->render('Footfall:analytics/setup', ['site' => $site]) ?>
+            </details>
+        <?php endif ?>
         <?php if ($attribution !== []): ?>
             <p class="ff-foot"><a href="<?= $d->e($attribution['url']) ?>"><?= $d->e($attribution['text']) ?></a></p>
         <?php endif ?>

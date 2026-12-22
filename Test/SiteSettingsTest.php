@@ -107,6 +107,7 @@ final class SiteSettingsTest extends FootfallTestCase
         $html = $this->render('share', ['on' => '1'], 'POST');
         $this->assertSame(1, preg_match('~id="footfall-share-token"[^>]*>([0-9a-f]{32})<~', $html, $m));
         $this->assertSame($this->siteId, (int) $this->sites->byShareToken($m[1])['id']);
+        $this->assertMatchesRegularExpression('~id="footfall-share-link" href="[^"]*controller=FootfallShareController&amp;action=show&amp;plugin=Footfall&amp;token='.$m[1].'"~', $html);
         $this->assertStringNotContainsString($m[1], $this->render('settings'), 'The token is shown once.');
         $this->render('share', ['on' => '0'], 'POST');
         $this->assertNull($this->sites->byShareToken($m[1]));

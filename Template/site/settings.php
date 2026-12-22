@@ -48,17 +48,19 @@ $switches = [
             </dl>
             <p><small><?= t('Umami clients and dashboards use the website ID. Read access needs a personal API key from your user profile, or this site\'s share token.') ?></small></p>
             <?php if (isset($revealed['share'])): ?>
-                <p role="status" data-slot="callout" data-tone="success"><?= t('Copy the share token now. It will not be shown again.') ?></p>
-                <p><code id="footfall-share-token"><?= $e($revealed['share']) ?></code></p>
+                <?php $shareUrl = $this->url->href('FootfallShareController', 'show', ['plugin' => 'Footfall', 'token' => $revealed['share']], false, '', true); ?>
+                <p role="status" data-slot="callout" data-tone="success"><?= t('Copy the share link now. It will not be shown again.') ?></p>
+                <p><a id="footfall-share-link" href="<?= $shareUrl ?>" rel="noreferrer"><?= $shareUrl ?></a></p>
+                <p><small><?= t('Umami dashboards can use the token alone, in the x-umami-share-token header:') ?></small> <code id="footfall-share-token"><?= $e($revealed['share']) ?></code></p>
             <?php endif ?>
             <form method="post" action="<?= $href('share') ?>" class="ff-inline">
                 <?= $this->form->csrf() ?>
                 <?php if (($site['share_hash'] ?? '') !== ''): ?>
-                    <p><?= t('A share token is active. Anyone holding it can read this site\'s numbers.') ?></p>
-                    <input type="hidden" name="on" value="1"><button type="submit" class="ff-btn"><?= t('Replace the token') ?></button>
+                    <p><?= t('A share link is active. Anyone holding it can read this site\'s numbers, without signing in.') ?></p>
+                    <input type="hidden" name="on" value="1"><button type="submit" class="ff-btn"><?= t('Replace the link') ?></button>
                 <?php else: ?>
-                    <p><?= t('No share token. Make one to give a dashboard read-only access to this site alone.') ?></p>
-                    <input type="hidden" name="on" value="1"><button type="submit" class="ff-btn"><?= t('Make a share token') ?></button>
+                    <p><?= t('No share link. Make one to let someone read this site\'s numbers without a Kanboard account.') ?></p>
+                    <input type="hidden" name="on" value="1"><button type="submit" class="ff-btn"><?= t('Make a share link') ?></button>
                 <?php endif ?>
             </form>
             <?php if (($site['share_hash'] ?? '') !== ''): ?>
