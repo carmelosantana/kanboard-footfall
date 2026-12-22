@@ -27,6 +27,37 @@ final class Report extends Base
 
     /** @var array<string, array<int, true>> */
     private array $rolledCache = [];
+    /** Open within() calls; filtered windows are kept only while one is open. */
+    private int $depth = 0;
+    /** @var array<string, string> filtered window key => temporary table of its hit ids */
+    private array $windows = [];
+    private static int $tables = 0;
+
+    /**
+     * Runs one page's reads with each filtered window read once. A filter can match only by scanning every hit in
+     * the window, and a page asks for the same window a dozen times or more; inside $read the first ask stores the
+     * matching hit ids in a temporary table and every later read looks its hits up by id. The tables are dropped
+     * when the outermost call returns, so nothing outlives the page and no later write is missed.
+     *
+     * @template T
+     * @param callable(): T $read
+     * @return T
+     */
+    public function within(callable $read): mixed
+    {
+        $this->depth++;
+        try {
+            return $read();
+        } finally {
+            if (--$this->depth === 0) {
+                $tables = $this->windows;
+                $this->windows = [];
+                foreach ($tables as $table) {
+                    $this->db->getConnection()->exec((DB_DRIVER === 'mysql' ? 'DROP TEMPORARY TABLE ' : 'DROP TABLE ').$table);
+                }
+            }
+        }
+    }
 
     public function summary(Query $q): array
     {
@@ -50,6 +81,141 @@ final class Report extends Base
             }
         }
         return $total + self::derived($total);
+    }
+
+    /**
+     * summary() and series() for many sites over one window, in a fixed number of reads whatever the number of
+     * sites: the rollups of every site at once, then raw hits for each group of sites whose unrolled days match.
+     * Without filters only; with them, or for windows that differ, each site is read on its own.
+     *
+     * @param list<Query> $queries one per site, all over the same window
+     * @return array<int, array{totals: array, series: array}> by site id
+     */
+    public function many(array $queries): array
+    {
+        if ($queries === []) {
+            return [];
+        }
+        $first = $queries[0];
+        foreach ($queries as $q) {
+            if ($q->filters !== [] || $q->start !== $first->start || $q->end !== $first->end || $q->unit !== $first->unit || $q->range !== $first->range) {
+                return array_combine(array_map(static fn (Query $q): int => $q->siteId, $queries),
+                    array_map(fn (Query $q): array => ['totals' => $this->summary($q), 'series' => $this->series($q)], $queries));
+            }
+        }
+        $hourly = $first->unit === 'hour';
+        $ids = array_map(static fn (Query $q): int => $q->siteId, $queries);
+        $zero = ['views' => 0, 'visitors' => 0, 'visits' => 0, 'bounces' => 0, 'seconds' => 0, 'events' => 0];
+        $empty = [];
+        foreach ($hourly ? $first->hourStarts() : $first->dayStarts() as $ts) {
+            $empty[$ts] = ['label' => gmdate($hourly ? 'H:00' : 'Y-m-d', $ts), 'ts' => $ts, 'views' => 0, 'visitors' => 0, 'visits' => 0];
+        }
+        if ($hourly && count($empty) > 24) {
+            foreach ($empty as $ts => $bucket) {
+                $empty[$ts]['label'] = gmdate('m-d H:00', $ts);
+            }
+        }
+        $totals = array_fill_keys($ids, $zero);
+        $buckets = array_fill_keys($ids, $empty);
+        $add = static function (int $site, int $ts, array $row) use (&$buckets): void {
+            if (isset($buckets[$site][$ts])) {
+                foreach (['views', 'visitors', 'visits'] as $key) {
+                    $buckets[$site][$ts][$key] += (int) ($row[$key] ?? 0);
+                }
+            }
+        };
+
+        // Rolled days: the 24-hour view reads raw hits only, as split() does.
+        $rolled = array_fill_keys($ids, []);
+        if ($first->range !== '24h') {
+            $days = array_map(static fn (int $ts): int => (int) gmdate('Ymd', $ts), $first->dayStarts());
+            $rows = $this->query("SELECT site_id, day, dim, views, visitors, visits, bounces, seconds FROM footfall_daily
+                WHERE site_id IN (".$this->in($ids).") AND dim IN ('total', 'event') AND day IN (".$this->in($days).')', [...$ids, ...$days]);
+            $events = [];
+            foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $site = (int) $row['site_id'];
+                if ($row['dim'] === 'event') {
+                    $events[] = [$site, (int) $row['day'], (int) $row['views']];
+                    continue;
+                }
+                $rolled[$site][(int) $row['day']] = true;
+                foreach (['views', 'visitors', 'visits', 'bounces', 'seconds'] as $key) {
+                    $totals[$site][$key] += (int) $row[$key];
+                }
+                if (!$hourly) {
+                    $add($site, self::dayStart((int) $row['day']), $row);
+                }
+            }
+            foreach ($events as [$site, $day, $views]) {
+                if (isset($rolled[$site][$day])) {
+                    $totals[$site]['events'] += $views;
+                }
+            }
+            $withRolled = array_keys(array_filter($rolled));
+            if ($hourly && $withRolled !== []) {
+                $rows = $this->query('SELECT site_id, hour * 3600 AS ts, views, visitors, visits FROM footfall_hourly
+                    WHERE site_id IN ('.$this->in($withRolled).') AND hour >= ? AND hour <= ?',
+                    [...$withRolled, intdiv($first->start, 3600), intdiv($first->end, 3600)]);
+                foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                    if (isset($rolled[(int) $row['site_id']][(int) gmdate('Ymd', (int) $row['ts'])])) {
+                        $add((int) $row['site_id'], (int) $row['ts'], $row);
+                    }
+                }
+            }
+        }
+
+        // Raw hits: each site's unrolled window, all sites in one set of reads.
+        $groups = [];
+        foreach ($queries as $q) {
+            $raw = $first->range === '24h' ? $this->rawWindow($q) : $this->unrolledWindow($q, $rolled[$q->siteId]);
+            if ($raw !== null) {
+                $key = $raw[0]."\0".json_encode($raw[1]);
+                $groups[$key] ??= [$raw, []];
+                $groups[$key][1][] = $q->siteId;
+            }
+        }
+        $bucket = $hourly ? 'FLOOR(ts / 3600) * 3600' : 'day';
+        if ($groups !== []) {
+            $scopes = [];
+            $args = [];
+            foreach ($groups as [[$where, $params], $sites]) {
+                $scopes[] = '(site_id IN ('.$this->in($sites).') AND '.$where.')';
+                array_push($args, ...$sites, ...$params);
+            }
+            $scope = count($scopes) === 1 ? $scopes[0] : '('.implode(' OR ', $scopes).')';
+            foreach ($this->query('SELECT site_id, COUNT(*) AS visits, SUM(views) AS views, SUM(CASE WHEN views = 1 AND events = 0 THEN 1 ELSE 0 END) AS bounces,
+                    SUM(CASE WHEN views = 1 AND events = 0 THEN 0 ELSE span END) AS seconds
+                FROM (SELECT site_id, '.self::VIEWS.' AS views, SUM(kind) AS events, MAX(ts) - MIN(ts) AS span
+                    FROM footfall_events WHERE '.$scope.' GROUP BY site_id, day, visit HAVING '.self::VIEWS.' > 0) AS v
+                GROUP BY site_id', $args)->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                foreach (['visits', 'views', 'bounces', 'seconds'] as $key) {
+                    $totals[(int) $row['site_id']][$key] += (int) $row[$key];
+                }
+            }
+            foreach ($this->query('SELECT site_id, COUNT(*) AS n FROM footfall_events WHERE kind = 1 AND '.$scope.' GROUP BY site_id', $args)
+                ->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $totals[(int) $row['site_id']]['events'] += (int) $row['n'];
+            }
+            foreach ($this->query("SELECT site_id, b, SUM(n) AS views, COUNT(*) AS visitors FROM (SELECT site_id, $bucket AS b, visitor, COUNT(*) AS n
+                    FROM footfall_events WHERE kind = 0 AND $scope GROUP BY site_id, $bucket, visitor) AS t GROUP BY site_id, b", $args)
+                ->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $add((int) $row['site_id'], $hourly ? (int) $row['b'] : self::dayStart((int) $row['b']), ['views' => $row['views'], 'visitors' => $row['visitors']]);
+            }
+            foreach ($this->query("SELECT site_id, COUNT(*) AS visitors FROM (SELECT site_id FROM footfall_events WHERE kind = 0 AND $scope
+                    GROUP BY site_id, day, visitor) AS p GROUP BY site_id", $args)->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $totals[(int) $row['site_id']]['visitors'] += (int) $row['visitors'];
+            }
+            foreach ($this->query("SELECT site_id, b, COUNT(*) AS visits FROM (SELECT site_id, $bucket AS b, visit FROM footfall_events
+                    WHERE kind = 0 AND $scope GROUP BY site_id, $bucket, visit) AS t GROUP BY site_id, b", $args)->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $add((int) $row['site_id'], $hourly ? (int) $row['b'] : self::dayStart((int) $row['b']), ['visits' => $row['visits']]);
+            }
+        }
+
+        $out = [];
+        foreach ($ids as $id) {
+            $out[$id] = ['totals' => $totals[$id] + self::derived($totals[$id]), 'series' => array_values($buckets[$id])];
+        }
+        return $out;
     }
 
     public static function derived(array $total): array
@@ -739,7 +905,18 @@ final class Report extends Base
                 $params[] = $value;
             }
         }
-        return [$where, $params];
+        if ($this->depth === 0 || $q->filters === []) {
+            return [$where, $params];
+        }
+        $key = $q->siteId."\0".$where."\0".json_encode($params);
+        if (!isset($this->windows[$key])) {
+            $table = 'footfall_win_'.getmypid().'_'.++self::$tables;
+            $pdo = $this->db->getConnection();
+            $pdo->exec('CREATE TEMPORARY TABLE '.$table.' (id BIGINT NOT NULL PRIMARY KEY)');
+            $this->windows[$key] = $table;
+            $this->query('INSERT INTO '.$table.' (id) SELECT id FROM footfall_events WHERE site_id = ? AND '.$where, [$q->siteId, ...$params]);
+        }
+        return ['id IN (SELECT id FROM '.$this->windows[$key].')', []];
     }
 
     private function unrolledDays(Query $q, array $rolled): array
@@ -782,7 +959,7 @@ final class Report extends Base
     /** Prefixes the raw window's bare columns for a query joined against footfall_events as e. */
     private function qualify(string $where): string
     {
-        return (string) preg_replace('/(?<![\w.])(ts|day|visit|kind|name|'.implode('|', array_map('preg_quote', array_values(Query::FILTERS))).')(?=\s*(?:[<>=]|NOT IN|IN))/', 'e.$1', $where);
+        return (string) preg_replace('/(?<![\w.])(id|ts|day|visit|kind|name|'.implode('|', array_map('preg_quote', array_values(Query::FILTERS))).')(?=\s*(?:[<>=]|NOT IN|IN))/', 'e.$1', $where);
     }
 
     private function in(array $values): string
@@ -797,6 +974,11 @@ final class Report extends Base
 
     private function query(string $sql, array $params, ?int $limit = null): PDOStatement
     {
+        if ($this->windows !== [] && DB_DRIVER === 'sqlite') {
+            // SQLite would walk the site's whole (site_id, ...) index and test each hit against the stored ids. A
+            // unary plus takes site_id off the index, so the read starts from the ids and looks each hit up.
+            $sql = (string) preg_replace('/(?<![\w.+])((?:\w+\.)?site_id = \? AND (?:(?:\w+\.)?kind = (?:\?|\d+) AND )?(?:\w+\.)?id IN \(SELECT id FROM footfall_win_)/', '+$1', $sql);
+        }
         $query = $this->db->getConnection()->prepare($sql);
         foreach ($params as $index => $value) {
             $query->bindValue($index + 1, $value, is_int($value) ? PDO::PARAM_INT : (is_float($value) ? PDO::PARAM_STR : PDO::PARAM_STR));

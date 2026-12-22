@@ -160,6 +160,88 @@ final class ReportTest extends FootfallTestCase
         $this->assertSame($raw, [$this->report->summary($q), $this->report->series($q), $this->report->top($q, 'path')]);
     }
 
+    public function testWithinOnePageAFilteredWindowIsReadOnceAndAddsUpTheSame(): void
+    {
+        $this->container['footfallGoals']->create($this->site, 'Signed up', 'event', 'signup');
+        foreach ([3, 1, 0] as $ago) {
+            $start = $this->today - $ago * 86400;
+            $this->hit($start + 100, 1, "a$ago", '/', '', ['country' => 'DE']);
+            $this->hit($start + 160, 1, "a$ago", '/pricing', '', ['country' => 'DE']);
+            $this->hit($start + 170, 1, "a$ago", '/pricing', 'signup', ['country' => 'DE'], ['revenue' => 5, 'currency' => 'EUR']);
+            $this->hit($start + 300, 2, "b$ago", '/blog', '', ['country' => 'US']);
+            $this->hit($start + 400, 3, "c$ago", '/', 'signup', ['country' => 'US']);
+        }
+        $read = fn (Query $q): array => [
+            $this->report->summary($q), $this->report->series($q), $this->report->top($q, 'path'), $this->report->top($q, 'entry'),
+            $this->report->top($q, 'exit'), $this->report->top($q, 'event'), $this->report->presentDims($q, ['country', 'lang', 'event']),
+            $this->report->dayHour($q), $this->report->goals($q), $this->report->events($q), $this->report->revenue($q),
+            $this->report->funnel($q, [['path', '/pricing'], ['event', 'signup']]),
+        ];
+        $pdo = $this->container['db']->getConnection();
+        foreach ([['country' => 'DE'], ['event' => 'signup'], ['country' => 'US', 'event' => 'signup']] as $filters) {
+            $q = Query::fromRequest($this->site, ['range' => '7d', 'f' => $filters], $this->now);
+            $plain = $read($q);
+            $paged = null;
+            $queries = QueryLog::record($pdo, function () use (&$paged, $read, $q): void {
+                $paged = $this->report->within(fn (): array => $read($q));
+            });
+            $this->assertSame($plain, $paged, json_encode($filters));
+            // The window's own filter SQL: the event subquery, or the column test.
+            $scans = array_filter(QueryLog::on($queries, 'footfall_events'),
+                static fn (array $query): bool => str_contains($query[0], 'ev.name = ?') || str_contains($query[0], 'AND country = ?'));
+            $this->assertCount(1, $scans, 'The filtered window is read once: '.json_encode($filters));
+        }
+        $this->assertSame($plain, $read($q), 'Outside a page, reads work as before.');
+    }
+
+    public function testManySitesAreReadTogetherWithTheSameNumbers(): void
+    {
+        $other = $this->sites->create($this->sites->byId($this->site)['project_id'], 'Blog', 'blog.test', 0);
+        $empty = $this->sites->create($this->sites->byId($this->site)['project_id'], 'Empty', 'empty.test', 0);
+        $main = $this->site;
+        foreach ([5, 3, 1, 0] as $ago) {
+            $start = $this->today - $ago * 86400;
+            $this->hit($start + 100, 1, "a$ago", '/');
+            $this->hit($start + 3800, 1, "a$ago", '/pricing', 'signup');
+            $this->hit($start + 7300, 2 + $ago, "b$ago", '/blog');
+        }
+        $this->site = $other;
+        foreach ([2, 0] as $ago) {
+            $this->hit($this->today - $ago * 86400 + 50, 7, "o$ago", '/');
+            $this->hit($this->today - $ago * 86400 + 90, 7, "o$ago", '/x');
+            $this->hit($this->today - $ago * 86400 + 95, 8, "p$ago", '', 'ping');
+        }
+        $this->site = $main;
+        $stats = $this->container['footfallStats'];
+        foreach ([5, 3] as $ago) {
+            $this->assertTrue($stats->rollupDay($main, (int) gmdate('Ymd', $this->today - $ago * 86400)));
+        }
+        $this->assertTrue($stats->rollupDay($other, (int) gmdate('Ymd', $this->today - 2 * 86400)));
+        $this->report->forget();
+
+        $pdo = $this->container['db']->getConnection();
+        $sites = [$main, $other, $empty];
+        $five = gmdate('Y-m-d', $this->today - 5 * 86400);
+        foreach ([['range' => '24h'], ['range' => '7d'], ['range' => '30d', 'compare' => 'prev'], ['range' => 'custom', 'from' => $five, 'to' => $five],
+            ['range' => 'custom', 'from' => $five, 'to' => gmdate('Y-m-d', $this->today - 4 * 86400)]] as $params) {
+            $queries = array_map(fn (int $id): Query => Query::fromRequest($id, $params, $this->now), $sites);
+            $windows = array_merge($queries, array_filter(array_map(static fn (Query $q): ?Query => $q->comparison(), $queries)));
+            $expected = [];
+            foreach ($windows as $i => $q) {
+                $expected[$i] = ['totals' => $this->report->summary($q), 'series' => $this->report->series($q)];
+            }
+            $this->report->forget();
+            $got = null;
+            $log = QueryLog::record($pdo, function () use (&$got, $queries): void {
+                $got = $this->report->many($queries);
+            });
+            foreach ($queries as $i => $q) {
+                $this->assertSame($expected[$i], $got[$q->siteId], json_encode($params).' site '.$q->siteId);
+            }
+            $this->assertLessThanOrEqual(8, count($log), 'A fixed number of reads, whatever the number of sites: '.json_encode($params));
+        }
+    }
+
     public function testFiltersNarrowEveryReportAndEventFiltersSelectWholeVisits(): void
     {
         $this->hit($this->today + 100, 1, 'v1', '/', '', ['country' => 'DE']);

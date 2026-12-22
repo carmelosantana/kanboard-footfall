@@ -58,6 +58,11 @@ final class Dashboard extends Base
 
     public function build(array $site, array $params, int $now): array
     {
+        return $this->footfallReport->within(fn (): array => $this->page($site, $params, $now));
+    }
+
+    private function page(array $site, array $params, int $now): array
+    {
         $report = $this->footfallReport;
         $siteId = (int) $site['id'];
         $state = $this->state($params);
@@ -193,19 +198,31 @@ final class Dashboard extends Base
         $rows = [];
         $q = null;
         $cmp = null;
+        $windows = [];
+        $before = [];
         foreach ($sites as $site) {
             $q = Query::fromRequest((int) $site['id'], array_diff_key($params, ['f' => true]), $now);
             $cmp = $q->comparison();
-            $totals = $report->summary($q);
-            $previous = $cmp === null ? null : $report->summary($cmp);
-            $points = $report->series($q);
+            $windows[] = $q;
+            if ($cmp !== null) {
+                $before[] = $cmp;
+            }
+        }
+        // Every site in a fixed number of reads, not a handful per site.
+        $current = $report->many($windows);
+        $then = $report->many($before);
+        foreach ($sites as $site) {
+            $id = (int) $site['id'];
+            $totals = $current[$id]['totals'];
+            $previous = $then[$id]['totals'] ?? null;
+            $points = $current[$id]['series'];
             foreach ($sum as $key => $value) {
                 $sum[$key] = $value + $totals[$key];
                 $prevSum[$key] += $previous[$key] ?? 0;
             }
             $series = $series === null ? $points : self::addSeries($series, $points);
-            if ($cmp !== null) {
-                $prevPoints = $report->series($cmp);
+            if (isset($then[$id])) {
+                $prevPoints = $then[$id]['series'];
                 $prevSeries = $prevSeries === null ? $prevPoints : self::addSeries($prevSeries, $prevPoints);
             }
             $rows[] = ['site' => $site, 'totals' => $totals, 'previous' => $previous, 'spark' => array_column($points, 'visitors')];
