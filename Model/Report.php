@@ -663,7 +663,7 @@ final class Report extends Base
 
     public function hasRolled(int $siteId, int $day): bool
     {
-        return isset($this->rolledDays($siteId, $day, $day)[$day]);
+        return isset($this->rolledDays($siteId, [$day])[$day]);
     }
 
     /**
@@ -677,7 +677,7 @@ final class Report extends Base
         if ($q->filters !== [] || $q->range === '24h') {
             return [[], $this->rawWindow($q)];
         }
-        $rolled = $this->rolledDays($q->siteId, $q->firstDay(), $q->lastDay());
+        $rolled = $this->rolledDays($q->siteId, array_map(static fn (int $ts): int => (int) gmdate('Ymd', $ts), $q->dayStarts()));
         return [array_keys($rolled), $this->unrolledWindow($q, $rolled)];
     }
 
@@ -754,14 +754,20 @@ final class Report extends Base
         return $days;
     }
 
-    /** @return array<int, true> */
-    private function rolledDays(int $siteId, int $first, int $last): array
+    /**
+     * Which of these consecutive UTC days have a rollup. Asked day by day: a range on the primary key would walk
+     * every label of every dimension in it.
+     *
+     * @param int[] $days
+     * @return array<int, true>
+     */
+    private function rolledDays(int $siteId, array $days): array
     {
-        $key = "$siteId:$first:$last";
+        $key = $siteId.':'.$days[0].':'.$days[count($days) - 1];
         if (!isset($this->rolledCache[$key])) {
-            $days = $this->query("SELECT day FROM footfall_daily WHERE site_id = ? AND dim = 'total' AND day >= ? AND day <= ?",
-                [$siteId, $first, $last])->fetchAll(PDO::FETCH_COLUMN);
-            $this->rolledCache[$key] = array_fill_keys(array_map('intval', $days), true);
+            $found = $this->query("SELECT day FROM footfall_daily WHERE site_id = ? AND dim = 'total' AND day IN (".$this->in($days).')',
+                [$siteId, ...$days])->fetchAll(PDO::FETCH_COLUMN);
+            $this->rolledCache[$key] = array_fill_keys(array_map('intval', $found), true);
         }
         return $this->rolledCache[$key];
     }
