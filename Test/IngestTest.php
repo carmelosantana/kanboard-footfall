@@ -299,6 +299,18 @@ final class IngestTest extends FootfallTestCase
         $this->assertSame(2, $this->drops('exclude', $this->siteId));
     }
 
+    public function testHitsFromExcludedCountriesAreDroppedAndTallied(): void
+    {
+        $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['exclude' => "/admin\nde\nGermany\nNL"]));
+        $this->assertSame("/admin\nDE\nNL", $this->sites->find($this->projectId, $this->siteId)['exclude'], 'Codes are kept upper-case; names are dropped.');
+        $this->container['footfallState']->set('geo_active', 'header');
+        $this->assertSame('exclude', $this->record([], ['HTTP_CF_IPCOUNTRY' => 'DE']));
+        $this->assertSame('exclude', $this->record([], ['HTTP_CF_IPCOUNTRY' => 'nl']));
+        $this->assertSame('stored', $this->record([], ['HTTP_CF_IPCOUNTRY' => 'FR']));
+        $this->assertSame('stored', $this->record([]), 'An unknown country is never excluded.');
+        $this->assertSame(2, $this->drops('exclude', $this->siteId));
+    }
+
     private function body(array $fields = []): string
     {
         return json_encode($fields + ['s' => $this->publicId, 'h' => 'example.com', 'p' => '/pricing'], JSON_THROW_ON_ERROR);

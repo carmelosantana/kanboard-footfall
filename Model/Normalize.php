@@ -247,7 +247,10 @@ final class Normalize
         return $text === '-0' ? '0' : $text;
     }
 
-    /** One rule per line: an exact path, or a prefix ending in "/*". "/admin" also covers "/admin/…". */
+    /**
+     * One rule per line: an exact path, a prefix ending in "/*" ("/admin" also covers "/admin/…"), or a two-letter
+     * country code. Anything else is dropped.
+     */
     public static function excludeRules(string $text): array
     {
         $rules = [];
@@ -255,14 +258,24 @@ final class Normalize
             $line = trim($line);
             if ($line !== '' && str_starts_with($line, '/')) {
                 $rules[] = substr($line, 0, Limits::PATH_MAX);
+            } elseif (preg_match('/\A[A-Za-z]{2}\z/', $line) === 1) {
+                $rules[] = strtoupper($line);
             }
         }
         return array_slice(array_values(array_unique($rules)), 0, 50);
     }
 
+    public static function excludedCountry(string $country, array $rules): bool
+    {
+        return $country !== '' && in_array($country, $rules, true);
+    }
+
     public static function excluded(string $path, array $rules): bool
     {
         foreach ($rules as $rule) {
+            if (!str_starts_with($rule, '/')) {
+                continue;
+            }
             if (str_ends_with($rule, '/*')) {
                 $prefix = substr($rule, 0, -1);
                 if (str_starts_with($path, $prefix) && strlen($path) > strlen($prefix)) {

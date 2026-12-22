@@ -128,7 +128,8 @@ class Ingest extends Base
         if ($path === '' || ($event && $name === '')) {
             return $this->drop($siteId, $day, 'body');
         }
-        if (Normalize::excluded($path, Normalize::excludeRules((string) ($site['exclude'] ?? '')))) {
+        $exclude = Normalize::excludeRules((string) ($site['exclude'] ?? ''));
+        if (Normalize::excluded($path, $exclude)) {
             return $this->drop($siteId, $day, 'exclude');
         }
 
@@ -151,6 +152,9 @@ class Ingest extends Base
             $cf = is_string($server['HTTP_CF_IPCOUNTRY'] ?? null) ? $server['HTTP_CF_IPCOUNTRY'] : '';
             $aws = is_string($server['HTTP_CLOUDFRONT_VIEWER_COUNTRY'] ?? null) ? $server['HTTP_CLOUDFRONT_VIEWER_COUNTRY'] : '';
             $country = $this->memo['country'][$ip."\0".$cf."\0".$aws] ??= $this->footfallLookup->country($ip, $server);
+        }
+        if (Normalize::excludedCountry($country, $exclude)) {
+            return $this->drop($siteId, $day, 'exclude');
         }
 
         $source = Normalize::referrerHost((string) ($hit['referrer'] ?? ''), $domain);

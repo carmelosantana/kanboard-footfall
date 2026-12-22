@@ -128,6 +128,10 @@ final class NormalizeTest extends TestCase
         $this->assertFalse(Normalize::excluded('/', $rules));
         $this->assertFalse(Normalize::excluded('/m', $rules));
         $this->assertFalse(Normalize::excluded('/x', []));
+        $this->assertSame(['/a', 'DE', 'GB'], Normalize::excludeRules("/a\nde\n GB \nUK1\nEU-\nde"));
+        $this->assertFalse(Normalize::excluded('/de', ['DE']), 'A country code is not a path rule.');
+        $this->assertTrue(Normalize::excludedCountry('DE', ['/a', 'DE']));
+        $this->assertFalse(Normalize::excludedCountry('', ['DE']));
     }
 
     public function testHeatSelectorsAndLabelsStayGeneric(): void

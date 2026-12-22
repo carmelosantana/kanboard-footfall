@@ -33,8 +33,9 @@ $switches = [
                 <?php endforeach ?>
                 <label for="ff-opt-sample"><?= t('Replay sample (percent of consenting visits)') ?></label>
                 <input type="number" name="replay_sample" id="ff-opt-sample" min="1" max="100" value="<?= (int) ($site['replay_sample'] ?? 100) ?>">
-                <label for="ff-opt-exclude"><?= t('Paths to ignore, one per line') ?></label>
-                <textarea name="exclude" id="ff-opt-exclude" rows="3" placeholder="/admin/*"><?= $e($site['exclude'] ?? '') ?></textarea>
+                <label for="ff-opt-exclude"><?= t('Paths or countries to ignore, one per line') ?></label>
+                <textarea name="exclude" id="ff-opt-exclude" rows="3" placeholder="<?= $e("/admin/*\nDE") ?>" aria-describedby="ff-opt-exclude-help"><?= $e($site['exclude'] ?? '') ?></textarea>
+                <small id="ff-opt-exclude-help"><?= t('A path, a path ending in /* for everything below it, or a two-letter country code such as DE.') ?></small>
                 <small><?= t('A path ending in /* ignores everything under it.') ?></small>
                 <div class="form-actions"><button type="submit" class="btn btn-blue"><?= t('Save') ?></button></div>
             </form>
