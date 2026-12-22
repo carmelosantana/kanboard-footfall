@@ -8,12 +8,15 @@ use PHPUnit\Framework\TestCase;
 use function Kanboard\Plugin\Footfall\Schema\version_1;
 use function Kanboard\Plugin\Footfall\Schema\version_2;
 
-require_once __DIR__.'/../Schema/Sqlite.php';
-
 final class SchemaV2Test extends TestCase
 {
     public function testVersionTwoMigratesVersionOneDataInPlace(): void
     {
+        // The SQLite migrations share function names with the MySQL and Postgres ones Kanboard loads there.
+        if (DB_DRIVER !== 'sqlite') {
+            $this->markTestSkipped('SQLite migration test');
+        }
+        require_once __DIR__.'/../Schema/Sqlite.php';
         $pdo = new PDO('sqlite::memory:');
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->exec('CREATE TABLE projects (id INTEGER PRIMARY KEY)');

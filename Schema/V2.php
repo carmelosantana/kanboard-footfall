@@ -188,7 +188,7 @@ function migrate_v2(PDO $pdo, array $t): void
             user_id INTEGER NOT NULL,
             name VARCHAR(80) NOT NULL,
             hash CHAR(64) NOT NULL UNIQUE,
-            hint CHAR(12) NOT NULL,
+            hint VARCHAR(16) NOT NULL,
             created_at {$t['big']} NOT NULL,
             used_at {$t['big']} NOT NULL DEFAULT 0,
             {$fk('user_id', 'users')}
