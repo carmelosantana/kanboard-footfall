@@ -42,6 +42,7 @@
 .ff-dim { color: var(--ff-dim); }
 .ff-lab { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ff-foot { margin-top: 12px; font-size: 12.5px; color: var(--ff-dim); }
+.ff-shared { max-width: 1320px; margin: 0 auto; padding: 20px 16px 32px; }
 .ff-none { padding: 28px 0; color: var(--ff-dim); text-align: center; }
 .ff-fl { font-size: 12px; color: var(--ff-dim); }
 

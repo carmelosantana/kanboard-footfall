@@ -36,6 +36,10 @@ final class ShareTest extends FootfallTestCase
         }
         $this->assertSame('noindex, nofollow', $headers['X-Robots-Tag'] ?? null);
         $this->assertSame('no-referrer', $headers['Referrer-Policy'] ?? null);
+
+        // The wrapper must not take a component's class: .ff-share is the 12px share-of-total bar.
+        $this->assertStringContainsString('<div class="ff-shared">', $html);
+        $this->assertStringNotContainsString('<div class="ff-share">', $html);
     }
 
     public function testRevokedMissingAndMalformedTokensAreRefused(): void

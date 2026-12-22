@@ -1,5 +1,5 @@
 <?php /** A shared site's analytics, read-only. */ ?>
-<div class="ff-share">
+<div class="ff-shared">
     <?= $this->render('Footfall:dash/page', $this->footfall->only(get_defined_vars(), [
         'site', 'rail', 'siteLinks', 'liveUrl', 'formParams', 'arrival', 'hasData', 'page', 'attribution', 'canManage', 'siteRoute', 'projectRoute', 'shared',
     ])) ?>
