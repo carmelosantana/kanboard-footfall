@@ -431,8 +431,12 @@ class Ingest extends Base
         )->execute($params);
     }
 
+    /** Inside a batch the shared visitor window answers; alone, one LIMIT 1 probe is cheaper. */
     private function hasVisit(int $siteId, string $visitor, int $now): bool
     {
+        if ($this->memo !== null) {
+            return $this->visitorWindow($siteId, $visitor, $now)[1] !== null;
+        }
         $query = $this->db->getConnection()->prepare(
             "SELECT 1 FROM footfall_events WHERE site_id = ? AND visitor = ? AND ts > ? AND ts <= ? AND visit <> '' LIMIT 1"
         );
