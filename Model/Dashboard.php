@@ -94,7 +94,7 @@ final class Dashboard extends Base
                 }
                 $page['tables'] = $tables + ['exit' => $report->top($q, 'exit', 1)];
                 $page['movers'] = $cmp === null ? [] : Display::movers($tables, $before, ['channel', 'path', 'country'], 3);
-                $page['goals'] = $this->goals($q, $cmp);
+                $page['goals'] = $this->goals($q, $cmp, $page['totals'], $page['previous']);
                 $page['revenue'] = $report->revenue($q);
                 $page['vitals'] = $report->vitals($q);
                 $page['dayHour'] = $report->dayHour($q);
@@ -104,9 +104,10 @@ final class Dashboard extends Base
                 $page['dayHour'] = $report->dayHour($q);
                 break;
             case 'outcomes':
-                $page['goals'] = $this->goals($q, $cmp);
-                $page['funnels'] = array_map(fn (array $funnel): array => $funnel + ['result' => $report->funnel($q, $funnel['steps'])],
-                    $this->footfallGoals->funnels($siteId));
+                $page['goals'] = $this->goals($q, $cmp, $page['totals'], $page['previous']);
+                $funnels = $this->footfallGoals->funnels($siteId);
+                $visits = $funnels === [] ? 0 : $report->funnelVisits($q);
+                $page['funnels'] = array_map(fn (array $funnel): array => $funnel + ['result' => $report->funnel($q, $funnel['steps'], $visits)], $funnels);
                 $page['events'] = $this->events($q, $cmp);
                 $page['revenue'] = $report->revenue($q);
                 break;
@@ -262,11 +263,12 @@ final class Dashboard extends Base
         return ['dim' => $dim, 'tabs' => $tabs, 'rows' => $rows, 'sort' => $sort];
     }
 
-    private function goals(Query $q, ?Query $cmp): array
+    /** Goals with last period's rate. The totals are the page's summaries, so goals do not read them again. */
+    private function goals(Query $q, ?Query $cmp, array $totals, ?array $previous): array
     {
-        $goals = $this->footfallReport->goals($q);
+        $goals = $this->footfallReport->goals($q, $totals['visits']);
         if ($cmp !== null && $goals !== []) {
-            $before = array_column($this->footfallReport->goals($cmp), 'rate', 'id');
+            $before = array_column($this->footfallReport->goals($cmp, $previous['visits'], $goals), 'rate', 'id');
             foreach ($goals as &$goal) {
                 $goal['prev_rate'] = $before[$goal['id']] ?? 0.0;
             }

@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Footfall\Test;
 
 use Kanboard\Plugin\Footfall\Model\Query;
 use Kanboard\Plugin\Footfall\Model\Report;
+use Kanboard\Plugin\Footfall\Test\Support\QueryLog;
 
 final class ReportTest extends FootfallTestCase
 {
@@ -89,6 +90,74 @@ final class ReportTest extends FootfallTestCase
         $this->assertSame($entry, $this->report->top($later, 'entry'));
         $this->assertSame([['label' => 'Direct', 'views' => 4, 'visitors' => 2, 'visits' => 3], ['label' => 'Organic search', 'views' => 1, 'visitors' => 1, 'visits' => 1]],
             $this->report->top($later, 'channel'));
+    }
+
+    public function testRolledDaysAreReadFromRollupsOnlyAndRawHitsOnlyForTheOtherDays(): void
+    {
+        $goals = $this->container['footfallGoals'];
+        $goals->create($this->site, 'Saw pricing', 'path', '/pri*');
+        // Hits five, three and one day ago and today; the days between stay empty, so they are never rolled.
+        foreach ([5, 3, 1, 0] as $ago) {
+            $start = $this->today - $ago * 86400;
+            $this->hit($start + 100, 1, "a$ago", '/');
+            $this->hit($start + 160, 1, "a$ago", '/pricing');
+            $this->hit($start + 170, 1, "a$ago", '/pricing', 'checkout', [], ['revenue' => 10 + $ago, 'currency' => 'USD', 'plan' => 'pro']);
+            $this->hit($start + 7300, 2 + $ago, "b$ago", '/blog', '', ['country' => 'DE']);
+        }
+        $q = Query::fromRequest($this->site, ['range' => '7d'], $this->now);
+        $read = fn (Query $q): array => [
+            $this->report->summary($q), $this->report->series($q), $this->report->top($q, 'path'), $this->report->top($q, 'exit'),
+            $this->report->top($q, 'country'), $this->report->presentDims($q, ['country', 'lang', 'event']), $this->report->dayHour($q),
+            $this->report->goals($q), $this->report->events($q), $this->report->revenue($q),
+        ];
+        $raw = $read($q);
+        $this->assertSame([12, 8, 4], [$raw[0]['views'], $raw[0]['visitors'], $raw[0]['events']]);
+
+        $stats = $this->container['footfallStats'];
+        $rolled = [];
+        foreach ([5, 3, 1] as $ago) {
+            $rolled[] = $this->today - $ago * 86400;
+            $this->assertTrue($stats->rollupDay($this->site, (int) gmdate('Ymd', $this->today - $ago * 86400)));
+        }
+        $pdo = $this->container['db']->getConnection();
+        $mixed = null;
+        $queries = QueryLog::on(QueryLog::record($pdo, function () use (&$mixed, $read, $q): void {
+            $mixed = $read($q);
+        }), 'footfall_events');
+        $this->assertSame($raw, $mixed, 'Rolled and raw days add up to the same numbers.');
+        $this->assertNotSame([], $queries);
+        foreach ($queries as [$sql, $values]) {
+            // Timestamps are bound as [from, to] pairs; no pair may span a rolled day.
+            $bounds = array_values(array_filter($values, static fn (mixed $value): bool => is_int($value) && $value > 1000000000));
+            $this->assertNotSame([], $bounds, $sql);
+            foreach (array_chunk($bounds, 2) as [$from, $to]) {
+                foreach ($rolled as $day) {
+                    $this->assertFalse($from <= $day + 86399 && $to >= $day, 'A raw read spans a rolled day: '.$sql);
+                }
+            }
+        }
+
+        $yesterday = gmdate('Y-m-d', $this->today - 86400);
+        $done = Query::fromRequest($this->site, ['range' => 'custom', 'from' => $yesterday, 'to' => $yesterday], $this->now);
+        $numbers = null;
+        $queries = QueryLog::record($pdo, function () use (&$numbers, $read, $done): void {
+            $numbers = $read($done);
+        });
+        $this->assertSame([3, 2, 1], [$numbers[0]['views'], $numbers[0]['visitors'], $numbers[0]['events']]);
+        $this->assertSame([], array_column(QueryLog::on($queries, 'footfall_events'), 0), 'A rolled window reads no raw hits.');
+    }
+
+    public function testManyRunsOfUnrolledDaysStillAddUp(): void
+    {
+        // Hits every other day for 60 days, all but today rolled: 30 runs of empty days between them.
+        for ($ago = 0; $ago < 60; $ago += 2) {
+            $this->hit($this->today - $ago * 86400 + 100, 1 + $ago, "v$ago", '/');
+        }
+        $q = Query::fromRequest($this->site, ['range' => '90d'], $this->now);
+        $raw = [$this->report->summary($q), $this->report->series($q), $this->report->top($q, 'path')];
+        $this->assertSame(30, $raw[0]['visitors']);
+        $this->assertSame('done', $this->container['footfallStats']->maintain($this->now, PHP_INT_MAX)['status']);
+        $this->assertSame($raw, [$this->report->summary($q), $this->report->series($q), $this->report->top($q, 'path')]);
     }
 
     public function testFiltersNarrowEveryReportAndEventFiltersSelectWholeVisits(): void

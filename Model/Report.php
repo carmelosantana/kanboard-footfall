@@ -19,6 +19,8 @@ final class Report extends Base
     public const VITALS = ['lcp' => [2500, 4000], 'inp' => [200, 500], 'cls' => [0.1, 0.25], 'fcp' => [1800, 3000], 'ttfb' => [800, 1800]];
     public const PROP_SEP = "\x1f";
     private const DAY = 86400;
+    /** Most runs of unrolled days a raw read lists as separate timestamp ranges. */
+    private const RAW_RUNS = 16;
     private const VIEWS = 'SUM(CASE WHEN kind = 0 THEN 1 ELSE 0 END)';
     private const BLANK = ['source' => '(direct)', 'country' => '(unknown)'];
     private const KEEP_BLANK = ['source', 'country'];
@@ -106,7 +108,7 @@ final class Report extends Base
             }
         };
 
-        [$rolled, $raw] = $this->split($q, $hourly);
+        [$rolled, $raw] = $this->split($q);
         if ($rolled !== []) {
             $in = $this->in($rolled);
             if ($hourly) {
@@ -401,7 +403,7 @@ final class Report extends Base
         $add = static function (int $ts, int $views) use (&$cells): void {
             $cells[(int) gmdate('w', $ts)][(int) gmdate('G', $ts)] += $views;
         };
-        [$rolled, $raw] = $this->split($q, true);
+        [$rolled, $raw] = $this->split($q);
         if ($rolled !== []) {
             $rolledDays = array_fill_keys($rolled, true);
             $rows = $this->query('SELECT hour * 3600 AS ts, views FROM footfall_hourly WHERE site_id = ? AND hour >= ? AND hour <= ?',
@@ -422,13 +424,17 @@ final class Report extends Base
         return ['rows' => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], 'cells' => $cells];
     }
 
-    public function goals(Query $q): array
+    /**
+     * Conversions and rate per goal. A caller that already has them passes summary($q)['visits'] and the site's
+     * goals (rows with id, name, kind and pattern), so they are not read again.
+     */
+    public function goals(Query $q, ?int $visits = null, ?array $goals = null): array
     {
-        $goals = $this->footfallGoals->forSite($q->siteId);
+        $goals ??= $this->footfallGoals->forSite($q->siteId);
         if ($goals === []) {
             return [];
         }
-        $visits = $this->summary($q)['visits'];
+        $visits ??= $this->summary($q)['visits'];
         [$rolled, $raw] = $this->split($q);
         $rolledCounts = [];
         if ($rolled !== []) {
@@ -457,12 +463,13 @@ final class Report extends Base
 
     /**
      * Visits that reach each step in order within one visit. Steps are [kind, pattern] with kind path or event.
-     * Raw hits only, so the funnel covers the last 30 days at most.
+     * Raw hits only, so the funnel covers the last 30 days at most. $visits is funnelVisits($q) when the caller
+     * already has it.
      */
-    public function funnel(Query $q, array $steps): array
+    public function funnel(Query $q, array $steps, ?int $visits = null): array
     {
         $steps = array_slice(array_values($steps), 0, 5);
-        [$where, $params] = $this->rawWindow($q, true);
+        [$where, $params] = $this->rawWindow($q);
         $conditions = [];
         $values = [];
         foreach ($steps as [$kind, $pattern]) {
@@ -494,7 +501,15 @@ final class Report extends Base
         foreach ($steps as $index => [$kind, $pattern]) {
             $out[] = ['kind' => $kind, 'pattern' => $pattern, 'visits' => $reached[$index]];
         }
-        return ['visits' => $this->rawTotals($q->siteId, $where, $params)['visits'], 'steps' => $out];
+        return ['visits' => $visits ?? $this->funnelVisits($q), 'steps' => $out];
+    }
+
+    /** Visits with a page view in the window every funnel of this query reads. */
+    public function funnelVisits(Query $q): int
+    {
+        [$where, $params] = $this->rawWindow($q);
+        return (int) $this->query('SELECT COUNT(*) FROM (SELECT 1 AS one FROM footfall_events WHERE site_id = ? AND kind = 0 AND '.$where.'
+            GROUP BY day, visit) AS v', [$q->siteId, ...$params])->fetchColumn();
     }
 
     /** Named events with their counts and, per property, the most common values. */
@@ -650,41 +665,75 @@ final class Report extends Base
     }
 
     /**
-     * [rolled days, raw window]. Without filters, rolled days come from rollups and the raw window excludes them;
-     * the 24-hour view and every filtered query read raw hits only.
+     * [rolled days, raw window]. Without filters, rolled days come from rollups and the raw window covers the
+     * other days only (null when there are none); the 24-hour view and every filtered query read raw hits only.
      *
      * @return array{int[], ?array{string, array}}
      */
-    private function split(Query $q, bool $hourly = false): array
+    private function split(Query $q): array
     {
         if ($q->filters !== [] || $q->range === '24h') {
-            return [[], $this->rawWindow($q, true)];
+            return [[], $this->rawWindow($q)];
         }
-        $rolled = array_keys($this->rolledDays($q->siteId, $q->firstDay(), $q->lastDay()));
-        // A partly covered first or last day of an hourly custom range is read raw so its hours line up.
-        $raw = $this->rawWindow($q, false, $rolled);
-        return [$rolled, $raw];
+        $rolled = $this->rolledDays($q->siteId, $q->firstDay(), $q->lastDay());
+        return [array_keys($rolled), $this->unrolledWindow($q, $rolled)];
     }
 
-    /** @return array{string, array} */
-    private function rawWindow(Query $q, bool $withFilters, array $exclude = []): array
+    /**
+     * The window without its rolled days, as one timestamp range per run of unrolled days, so a read never scans
+     * the raw hits of a day it takes from a rollup. A hit's day is always the UTC day of its timestamp.
+     *
+     * @param array<int, true> $rolled
+     * @return ?array{string, array}
+     */
+    private function unrolledWindow(Query $q, array $rolled): ?array
+    {
+        $runs = [];
+        $open = false;
+        foreach ($q->dayStarts() as $ts) {
+            if (isset($rolled[(int) gmdate('Ymd', $ts)])) {
+                $open = false;
+                continue;
+            }
+            $to = min($q->end, $ts + self::DAY - 1);
+            if ($open) {
+                $runs[count($runs) - 1][1] = $to;
+            } else {
+                $runs[] = [max($q->start, $ts), $to];
+                $open = true;
+            }
+        }
+        if ($runs === []) {
+            return null;
+        }
+        if (count($runs) > self::RAW_RUNS) {
+            // Too many gaps to list: one range from the first to the last unrolled day, minus the rolled days in it.
+            [$from, $to] = [$runs[0][0], $runs[count($runs) - 1][1]];
+            $between = array_values(array_filter(array_keys($rolled),
+                static fn (int $day): bool => $day > (int) gmdate('Ymd', $from) && $day < (int) gmdate('Ymd', $to)));
+            return ['ts >= ? AND ts <= ? AND day NOT IN ('.$this->in($between).')', [$from, $to, ...$between]];
+        }
+        $where = implode(' OR ', array_fill(0, count($runs), '(ts >= ? AND ts <= ?)'));
+        return [count($runs) === 1 ? substr($where, 1, -1) : "($where)", array_merge(...$runs)];
+    }
+
+    /**
+     * The whole window in raw hits, filters applied.
+     *
+     * @return array{string, array}
+     */
+    private function rawWindow(Query $q): array
     {
         $where = 'ts >= ? AND ts <= ?';
         $params = [$q->start, $q->end];
-        if ($exclude !== []) {
-            $where .= ' AND day NOT IN ('.$this->in($exclude).')';
-            array_push($params, ...$exclude);
-        }
-        if ($withFilters) {
-            foreach ($q->filters as $dim => $value) {
-                if ($dim === 'event') {
-                    // Whole visits that fired the event, so their page views count too.
-                    $where .= ' AND visit IN (SELECT ev.visit FROM footfall_events ev WHERE ev.site_id = ? AND ev.ts >= ? AND ev.ts <= ? AND ev.kind = 1 AND ev.name = ?)';
-                    array_push($params, $q->siteId, $q->start, $q->end, $value);
-                } else {
-                    $where .= ' AND '.Query::FILTERS[$dim].' = ?';
-                    $params[] = $value;
-                }
+        foreach ($q->filters as $dim => $value) {
+            if ($dim === 'event') {
+                // Whole visits that fired the event, so their page views count too.
+                $where .= ' AND visit IN (SELECT ev.visit FROM footfall_events ev WHERE ev.site_id = ? AND ev.ts >= ? AND ev.ts <= ? AND ev.kind = 1 AND ev.name = ?)';
+                array_push($params, $q->siteId, $q->start, $q->end, $value);
+            } else {
+                $where .= ' AND '.Query::FILTERS[$dim].' = ?';
+                $params[] = $value;
             }
         }
         return [$where, $params];

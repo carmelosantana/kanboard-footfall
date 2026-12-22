@@ -3,6 +3,7 @@
 namespace Kanboard\Plugin\Footfall\Test;
 
 use Kanboard\Plugin\Footfall\Model\Dashboard;
+use Kanboard\Plugin\Footfall\Test\Support\QueryLog;
 
 final class DashboardTest extends FootfallTestCase
 {
@@ -87,6 +88,29 @@ final class DashboardTest extends FootfallTestCase
         $this->assertSame(['country', 'DE', 3], [$page['movers'][0]['dim'], $page['movers'][0]['label'], $page['movers'][0]['abs']]);
         $this->assertSame(4, $page['live']['active']);
         $this->assertSame(7, count($page['dayHour']['cells']));
+    }
+
+    public function testNoChapterRunsTheSameQueryTwice(): void
+    {
+        $goals = $this->container['footfallGoals'];
+        $goals->create($this->siteId, 'Saw pricing', 'path', '/pricing');
+        $goals->createFunnel($this->siteId, 'Buy', [['path', '/'], ['path', '/pricing']]);
+        $goals->createFunnel($this->siteId, 'Read', [['path', '/pricing'], ['path', '/']]);
+        $site = $this->sites->byId($this->siteId);
+        $pdo = $this->container['db']->getConnection();
+        $plain = $this->dashboard->build($site, ['view' => 'outcomes', 'range' => '7d', 'compare' => 'prev'], self::NOW);
+        $this->assertSame([5, 4], [$plain['funnels'][0]['result']['visits'], $plain['funnels'][0]['result']['steps'][0]['visits']]);
+        $this->assertSame([5, 1], [$plain['funnels'][1]['result']['visits'], $plain['funnels'][1]['result']['steps'][0]['visits']]);
+        $this->assertSame([1, 20.0, 0.0], [$plain['goals'][0]['conversions'], $plain['goals'][0]['rate'], $plain['goals'][0]['prev_rate']]);
+
+        foreach (Dashboard::VIEWS as $view) {
+            foreach ([[], ['compare' => 'prev'], ['f' => ['country' => 'DE']]] as $extra) {
+                $params = ['view' => $view, 'range' => '7d'] + $extra;
+                $this->container['footfallReport']->forget();
+                $queries = QueryLog::record($pdo, fn () => $this->dashboard->build($site, $params, self::NOW));
+                $this->assertSame([], QueryLog::repeats($queries), json_encode($params));
+            }
+        }
     }
 
     public function testTheSitesRailCountsTodayAgainstYesterday(): void
