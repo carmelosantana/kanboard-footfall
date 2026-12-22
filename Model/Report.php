@@ -29,14 +29,14 @@ final class Report extends Base
     private array $rolledCache = [];
     /** Open within() calls; filtered windows are kept only while one is open. */
     private int $depth = 0;
-    /** @var array<string, string> filtered window key => temporary table of its hit ids */
+    /** @var array<string, string> filtered window key => temporary table of its hits (SQLite: their ids) */
     private array $windows = [];
     private static int $tables = 0;
 
     /**
      * Runs one page's reads with each filtered window read once. A filter can match only by scanning every hit in
      * the window, and a page asks for the same window a dozen times or more; inside $read the first ask stores the
-     * matching hit ids in a temporary table and every later read looks its hits up by id. The tables are dropped
+     * matching hits in a temporary table and every later read uses that instead. SQLite stores only the ids, which it looks up faster. The tables are dropped
      * when the outermost call returns, so nothing outlives the page and no later write is missed.
      *
      * @template T
@@ -676,9 +676,22 @@ final class Report extends Base
     /** Visits with a page view in the window every funnel of this query reads. */
     public function funnelVisits(Query $q): int
     {
-        [$where, $params] = $this->rawWindow($q);
-        return (int) $this->query('SELECT COUNT(*) FROM (SELECT 1 AS one FROM footfall_events WHERE site_id = ? AND kind = 0 AND '.$where.'
-            GROUP BY day, visit) AS v', [$q->siteId, ...$params])->fetchColumn();
+        [$rolled, $raw] = $this->split($q);
+        $visits = 0;
+        if ($rolled !== []) {
+            // Totals outlive raw hits, and a funnel can only read raw hits: count from the first day that has any.
+            $first = (int) $this->query('SELECT MIN(day) FROM footfall_events WHERE site_id = ?', [$q->siteId])->fetchColumn();
+            $rolled = array_values(array_filter($rolled, static fn (int $day): bool => $first > 0 && $day >= $first));
+            if ($rolled !== []) {
+                $visits = (int) $this->query("SELECT SUM(visits) FROM footfall_daily WHERE site_id = ? AND dim = 'total'
+                    AND day IN (".$this->in($rolled).')', [$q->siteId, ...$rolled])->fetchColumn();
+            }
+        }
+        if ($raw !== null) {
+            $visits += (int) $this->query('SELECT COUNT(*) FROM (SELECT 1 AS one FROM footfall_events WHERE site_id = ? AND kind = 0 AND '.$raw[0].'
+                GROUP BY day, visit) AS v', [$q->siteId, ...$raw[1]])->fetchColumn();
+        }
+        return $visits;
     }
 
     /** Named events with their counts and, per property, the most common values. */
@@ -914,10 +927,12 @@ final class Report extends Base
         $key = $q->siteId."\0".$where."\0".json_encode($params);
         if (!isset($this->windows[$key])) {
             $table = 'footfall_win_'.getmypid().'_'.++self::$tables;
-            $pdo = $this->db->getConnection();
-            $pdo->exec('CREATE TEMPORARY TABLE '.$table.' (id BIGINT NOT NULL PRIMARY KEY)');
+            $columns = DB_DRIVER === 'sqlite' ? 'id' : implode(', ', ['id', 'site_id', 'ts', 'day', 'visitor', 'visit', 'kind', ...array_values(Query::FILTERS)]);
+            // The empty SELECT gives the table the hits table's own types and collations.
+            $this->db->getConnection()->exec('CREATE TEMPORARY TABLE '.$table.(DB_DRIVER === 'sqlite'
+                ? ' (id BIGINT NOT NULL PRIMARY KEY)' : ' AS SELECT '.$columns.' FROM footfall_events WHERE 1 = 0'));
             $this->windows[$key] = $table;
-            $this->query('INSERT INTO '.$table.' (id) SELECT id FROM footfall_events WHERE site_id = ? AND '.$where, [$q->siteId, ...$params]);
+            $this->query('INSERT INTO '.$table.' ('.$columns.') SELECT '.$columns.' FROM footfall_events WHERE site_id = ? AND '.$where, [$q->siteId, ...$params]);
         }
         return ['id IN (SELECT id FROM '.$this->windows[$key].')', []];
     }
@@ -977,7 +992,11 @@ final class Report extends Base
 
     private function query(string $sql, array $params, ?int $limit = null): PDOStatement
     {
-        if ($this->windows !== [] && DB_DRIVER === 'sqlite') {
+        if ($this->windows !== [] && DB_DRIVER !== 'sqlite') {
+            // A plain read of a stored window reads the stored hits, so the id test goes with the table, both or
+            // neither. Joined reads (aliased) keep the id test.
+            $sql = (string) preg_replace('/FROM footfall_events(\s+WHERE site_id = \? AND (?:kind = (?:\?|\d+) AND )?)id IN \(SELECT id FROM (footfall_win_\w+)\)/', 'FROM $2$1 1 = 1', $sql);
+        } elseif ($this->windows !== []) {
             // SQLite would walk the site's whole (site_id, ...) index and test each hit against the stored ids. A
             // unary plus takes site_id off the index, so the read starts from the ids and looks each hit up.
             $sql = (string) preg_replace('/(?<![\w.+])((?:\w+\.)?site_id = \? AND (?:(?:\w+\.)?kind = (?:\?|\d+) AND )?(?:\w+\.)?id IN \(SELECT id FROM footfall_win_)/', '+$1', $sql);

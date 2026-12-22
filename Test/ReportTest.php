@@ -160,6 +160,32 @@ final class ReportTest extends FootfallTestCase
         $this->assertSame($raw, [$this->report->summary($q), $this->report->series($q), $this->report->top($q, 'path')]);
     }
 
+    public function testFunnelVisitsComeFromTheDailyTotalsWhereRawHitsStillExist(): void
+    {
+        foreach ([40, 20, 3, 1, 0] as $ago) {
+            $start = $this->today - $ago * 86400;
+            $this->hit($start + 100, 1, "a$ago", '/');
+            $this->hit($start + 300, 2, "b$ago", '/pricing');
+            $this->hit($start + 400, 3, "c$ago", '', 'ping');
+        }
+        $q = Query::fromRequest($this->site, ['range' => '90d'], $this->now);
+        $short = Query::fromRequest($this->site, ['range' => '24h'], $this->now);
+        $filtered = Query::fromRequest($this->site, ['range' => '90d', 'f' => ['path' => '/']], $this->now);
+        $this->assertSame(10, $this->report->funnelVisits($q));
+        $day = $this->report->funnelVisits($short);
+        $this->assertSame('done', $this->container['footfallStats']->maintain($this->now, PHP_INT_MAX)['status']);
+
+        $queries = QueryLog::record($this->container['db']->getConnection(), function () use ($q, &$visits): void {
+            $visits = $this->report->funnelVisits($q);
+        });
+        $this->assertSame(8, $visits, 'The day 40 days ago has no raw hits for a funnel to read.');
+        $this->assertCount(1, QueryLog::on($queries, "dim = 'total'\n"), 'Days with totals are not counted hit by hit.');
+        [$sql, $values] = QueryLog::on($queries, 'GROUP BY day, visit')[0];
+        $this->assertNotSame([$this->site, $q->start, $q->end], $values);
+        $this->assertSame($day, $this->report->funnelVisits($short));
+        $this->assertSame(4, $this->report->funnelVisits($filtered));
+    }
+
     public function testWithinOnePageAFilteredWindowIsReadOnceAndAddsUpTheSame(): void
     {
         $this->container['footfallGoals']->create($this->site, 'Signed up', 'event', 'signup');
@@ -190,6 +216,12 @@ final class ReportTest extends FootfallTestCase
             $scans = array_filter(QueryLog::on($queries, 'footfall_events'),
                 static fn (array $query): bool => str_contains($query[0], 'ev.name = ?') || str_contains($query[0], 'AND country = ?'));
             $this->assertCount(1, $scans, 'The filtered window is read once: '.json_encode($filters));
+            if (DB_DRIVER === 'sqlite') {
+                continue; // SQLite is quicker looking hits up by the stored ids.
+            }
+            // Later reads use the stored hits. Only the entry and exit lookups and event properties return to the hits table.
+            $lookups = array_filter(QueryLog::on($queries, 'FROM footfall_events WHERE'), static fn (array $query): bool => str_contains($query[0], 'footfall_win_'));
+            $this->assertCount(1, $lookups, 'Only the copy itself reads both: '.json_encode($filters));
         }
         $this->assertSame($plain, $read($q), 'Outside a page, reads work as before.');
     }

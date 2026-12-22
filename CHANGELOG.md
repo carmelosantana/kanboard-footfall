@@ -13,6 +13,8 @@
 - Kotlin: Java no longer resends a batch by itself when the connection drops, which could count it twice. Dart:
   requests time out, and the language is read correctly on Linux.
 - On PostgreSQL, a site's settings no longer say a share link is active when nobody has made one.
+- Filtered dashboard pages are faster on PostgreSQL and MariaDB: a page copies its matching hits once and reads the
+  copy. Outcomes with funnels takes its visit count from the daily totals.
 
 ## 1.2.0 — 2026-12-23
 
