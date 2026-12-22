@@ -29,6 +29,7 @@ use Kanboard\Plugin\Footfall\Model\Umami;
 use Kanboard\Plugin\Footfall\Model\Dashboard;
 use Kanboard\Plugin\Footfall\Model\Keys;
 use Kanboard\Plugin\Footfall\Model\UmamiApi;
+use Kanboard\Plugin\Footfall\Model\Weekly;
 use Pimple\Container;
 
 final class Plugin extends Base
@@ -55,6 +56,7 @@ final class Plugin extends Base
         $this->container['footfallDashboard'] = static fn (Container $container): Dashboard => new Dashboard($container);
 
         $this->container['footfallAccess'] = static fn (Container $container): Access => new Access($container);
+        $this->container['footfallWeekly'] = static fn (Container $container): Weekly => new Weekly($container);
         $this->container['footfallMaintenance'] = static fn (Container $container): Maintenance => new Maintenance($container);
 
         if (isset($this->container['api'])) {

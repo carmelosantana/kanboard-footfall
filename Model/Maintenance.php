@@ -59,6 +59,9 @@ final class Maintenance extends Base
     {
         $now = time();
         $stats = $this->footfallStats->maintain($now, $deadline);
+        if ($stats['status'] !== 'more' && time() < $deadline) {
+            $this->footfallWeekly->run($now);
+        }
         $installer = $this->footfallInstaller;
         $geo = $installer->checkForUpdate(deadline: $deadline);
 
