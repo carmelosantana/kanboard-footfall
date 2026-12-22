@@ -76,6 +76,35 @@ final class StatsTest extends FootfallTestCase
         $this->assertSame($rows, $this->daily(20261212));
     }
 
+    public function testTopOverRolledDaysReadsThemTogetherAndKeepsEachDaysCut(): void
+    {
+        $now = strtotime('2026-12-21 12:00 UTC');
+        $today = strtotime('2026-12-21 00:00 UTC');
+        $visitor = 0;
+        for ($ago = 20; $ago >= 0; $ago--) {
+            // Twelve paths a day; which ones lead changes from day to day, with ties at the cut.
+            for ($i = 0; $i < 12; $i++) {
+                $views = 1 + ($i * 7 + $ago * 5) % 6;
+                for ($v = 0; $v < $views; $v++) {
+                    $this->hit($this->site, $today - $ago * 86400 + 600 + $i * 60 + $v, ++$visitor, '/p'.$i);
+                }
+            }
+        }
+        $this->assertSame('done', $this->stats->maintain($now, PHP_INT_MAX)['status']);
+        $pdo = $this->container['db']->getConnection();
+        $got = null;
+        $log = \Kanboard\Plugin\Footfall\Test\Support\QueryLog::record($pdo, function () use (&$got, $now): void {
+            $got = [$this->stats->top($this->site, '30d', 'path', $now, 3), $this->stats->top($this->site, '7d', 'path', $now, 5)];
+        });
+        // Recorded from the day-by-day reads before they were batched.
+        $row = static fn (string $label, int $n): array => ['label' => $label, 'views' => $n, 'visitors' => $n];
+        $this->assertSame([
+            [$row('/p0', 44), $row('/p11', 44), $row('/p1', 39)],
+            [$row('/p11', 21), $row('/p10', 20), $row('/p3', 19), $row('/p5', 17), $row('/p4', 16)],
+        ], $got);
+        $this->assertLessThanOrEqual(12, count($log), 'Two lists, a handful of reads each, not two per day.');
+    }
+
     public function testKeepsTheTopTwoHundredLabelsAndCountsDistinctVisitorsInOther(): void
     {
         $day = strtotime('2026-12-12 00:00 UTC');

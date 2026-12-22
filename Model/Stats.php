@@ -294,6 +294,16 @@ final class Stats extends Base
         $totals = $this->db->table('footfall_daily')->eq('site_id', $siteId)
             ->gte('day', $firstDay)->lte('day', $lastDay)->eq('dim', 'total')->findAll();
         $totals = array_column($totals, null, 'day');
+        // Every rolled day's rows for the dimension in one read; each day keeps its own top $limit below.
+        $rolledRows = [];
+        if ($dim !== 'total' && $totals !== []) {
+            $days = array_map('intval', array_keys($totals));
+            $rows = $this->query('SELECT * FROM footfall_daily WHERE site_id = ? AND dim = ? AND day IN ('
+                .implode(', ', array_fill(0, count($days), '?')).')', [$siteId, $dim, ...$days]);
+            foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $rolledRows[(int) $row['day']][] = $row;
+            }
+        }
 
         for ($ts = $start; $ts <= $today; $ts += self::DAY) {
             $day = self::day($ts);
@@ -302,7 +312,7 @@ final class Stats extends Base
                 continue;
             }
             if (isset($totals[$day])) {
-                $rolled = $this->rolledDimension($siteId, $day, $dim, $limit);
+                $rolled = self::rolledDimension($rolledRows[$day] ?? [], $limit);
                 // Earlier rollups omitted browsers. Read the raw day when it is still retained.
                 if ($dim !== 'browser' || $rolled !== [] || !isset($rawDays[$day])) {
                     yield $ts => $rolled;
@@ -315,13 +325,21 @@ final class Stats extends Base
         }
     }
 
-    private function rolledDimension(int $siteId, int $day, string $dim, int $limit): array
+    /** One rolled day's top $limit labels by views (ties by label), then its (other) row. */
+    private static function rolledDimension(array $rows, int $limit): array
     {
-        $rows = $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->eq('dim', $dim)
-            ->neq('label', self::OTHER)->orderBy('views', 'DESC')->orderBy('label')->limit($limit)->findAll();
-        $other = $this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->eq('dim', $dim)
-            ->eq('label', self::OTHER)->findOne();
-        return $other === null ? $rows : [...$rows, $other];
+        $other = null;
+        $labels = [];
+        foreach ($rows as $row) {
+            if ($row['label'] === self::OTHER) {
+                $other = $row;
+            } else {
+                $labels[] = $row;
+            }
+        }
+        usort($labels, static fn (array $a, array $b): int => ((int) $b['views'] <=> (int) $a['views']) ?: strcmp($a['label'], $b['label']));
+        $labels = array_slice($labels, 0, $limit);
+        return $other === null ? $labels : [...$labels, $other];
     }
 
     private function readRawDay(int $siteId, int $day, string $dim, int $limit): array
@@ -338,7 +356,7 @@ final class Stats extends Base
         }
 
         $rows = $this->rawTop($siteId, $dim, 'day = ?', [$day], $limit);
-        return $rows === [] ? $this->rolledDimension($siteId, $day, $dim, $limit) : $rows;
+        return $rows === [] ? self::rolledDimension($this->db->table('footfall_daily')->eq('site_id', $siteId)->eq('day', $day)->eq('dim', $dim)->findAll(), $limit) : $rows;
     }
 
     private function rawTotal(int $siteId, string $window, array $params): array
