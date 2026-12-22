@@ -6,6 +6,7 @@ use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Footfall\Api\Procedure;
 use Kanboard\Plugin\Footfall\Console\MaintainCommand;
+use Kanboard\Plugin\Footfall\Helper\DashHelper;
 use Kanboard\Plugin\Footfall\Helper\FootfallHelper;
 use Kanboard\Plugin\Footfall\Model\Access;
 use Kanboard\Plugin\Footfall\Model\Collector;
@@ -22,6 +23,7 @@ use Kanboard\Plugin\Footfall\Model\State;
 use Kanboard\Plugin\Footfall\Model\Goals;
 use Kanboard\Plugin\Footfall\Model\Report;
 use Kanboard\Plugin\Footfall\Model\Umami;
+use Kanboard\Plugin\Footfall\Model\Dashboard;
 use Kanboard\Plugin\Footfall\Model\Keys;
 use Kanboard\Plugin\Footfall\Model\UmamiApi;
 use Pimple\Container;
@@ -44,6 +46,7 @@ final class Plugin extends Base
         $this->container['footfallUmami'] = static fn (Container $container): Umami => new Umami($container);
         $this->container['footfallUmamiApi'] = static fn (Container $container): UmamiApi => new UmamiApi($container);
         $this->container['footfallKeys'] = static fn (Container $container): Keys => new Keys($container);
+        $this->container['footfallDashboard'] = static fn (Container $container): Dashboard => new Dashboard($container);
 
         $this->container['footfallAccess'] = static fn (Container $container): Access => new Access($container);
         $this->container['footfallMaintenance'] = static fn (Container $container): Maintenance => new Maintenance($container);
@@ -71,17 +74,20 @@ final class Plugin extends Base
         $this->applicationAccessMap->add('FootfallCollectController', 'collect', Role::APP_PUBLIC);
         $this->applicationAccessMap->add('FootfallUmamiController', 'api', Role::APP_PUBLIC);
         $this->applicationAccessMap->add('FootfallKeyController', '*', Role::APP_USER);
+        $this->applicationAccessMap->add('FootfallGlobalController', '*', Role::APP_USER);
         $this->routeUmami();
         $this->applicationAccessMap->add('FootfallGeoController', '*', Role::APP_ADMIN);
         $this->projectAccessMap->add('FootfallController', '*', Role::PROJECT_VIEWER);
         $this->projectAccessMap->add('FootfallSiteController', '*', Role::PROJECT_MANAGER);
         $this->helper->register('footfall', FootfallHelper::class);
+        $this->helper->register('footfallDash', DashHelper::class);
         $this->hook->on('template:config:sidebar', ['template' => 'Footfall:geo/sidebar']);
         $this->hook->on('template:project:dropdown', ['template' => 'Footfall:project/dropdown']);
         $this->hook->on('template:user:sidebar:actions', ['template' => 'Footfall:keys/sidebar']);
+        $this->hook->on('template:dashboard:page-header:menu', ['template' => 'Footfall:dash/menu']);
         $this->hook->on('kit:modules', static fn (string $controller, ?string $plugin): array =>
             match ([$controller, $plugin]) {
-                ['FootfallController', 'Footfall'] => ['charts', 'ops'],
+                ['FootfallController', 'Footfall'], ['FootfallGlobalController', 'Footfall'] => ['charts', 'ops'],
                 ['FootfallGeoController', 'Footfall'] => ['settings'],
                 default => [],
             });
@@ -146,7 +152,9 @@ final class Plugin extends Base
     {
         if (strcasecmp((string) $this->router->getPlugin(), 'Footfall') === 0) {
             $this->hook->on('template:layout:css', ['template' => 'plugins/Footfall/Assets/css/footfall.css']);
+            $this->hook->on('template:layout:css', ['template' => 'plugins/Footfall/Assets/css/footfall-dash.css']);
             $this->hook->on('template:layout:js', ['template' => 'plugins/Footfall/Assets/js/footfall-admin.js']);
+            $this->hook->on('template:layout:js', ['template' => 'plugins/Footfall/Assets/js/footfall-dash.js']);
         }
     }
 

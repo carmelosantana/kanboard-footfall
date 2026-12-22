@@ -235,6 +235,82 @@ final class Report extends Base
         ], $rows);
     }
 
+    /**
+     * Which of $dims hold any labelled rows in the window, in the order given. One query per storage tier, so a
+     * card can offer only the tabs that have something to show.
+     */
+    public function presentDims(Query $q, array $dims): array
+    {
+        $dims = array_values(array_filter($dims, static fn (string $dim): bool => in_array($dim, self::DIMS, true)));
+        $have = [];
+        [$rolled, $raw] = $this->split($q);
+        if ($rolled !== [] && $dims !== []) {
+            $rows = $this->query("SELECT DISTINCT dim FROM footfall_daily WHERE site_id = ? AND label <> '' AND label <> '(other)'
+                AND dim IN (".$this->in($dims).') AND day IN ('.$this->in($rolled).')', [$q->siteId, ...$dims, ...$rolled]);
+            $have = array_fill_keys($rows->fetchAll(PDO::FETCH_COLUMN), true);
+        }
+        $missing = array_values(array_filter($dims, static fn (string $dim): bool => !isset($have[$dim])));
+        if ($raw !== null && $missing !== []) {
+            $checks = [];
+            foreach ($missing as $i => $dim) {
+                $column = match ($dim) {
+                    'entry', 'exit' => 'path',
+                    default => Query::FILTERS[$dim],
+                };
+                $condition = match (true) {
+                    $dim === 'event' => 'kind = 1',
+                    in_array($dim, self::KEEP_BLANK, true) => 'kind = 0',
+                    default => "kind = 0 AND $column <> ''",
+                };
+                $checks[] = "MAX(CASE WHEN $condition THEN 1 ELSE 0 END) AS d$i";
+            }
+            $row = $this->query('SELECT '.implode(', ', $checks).' FROM footfall_events WHERE site_id = ? AND '.$raw[0],
+                [$q->siteId, ...$raw[1]])->fetch(PDO::FETCH_NUM);
+            foreach ($missing as $i => $dim) {
+                if ((int) ($row[$i] ?? 0) === 1) {
+                    $have[$dim] = true;
+                }
+            }
+        }
+        return array_values(array_filter($dims, static fn (string $dim): bool => isset($have[$dim])));
+    }
+
+    /**
+     * Visitors in the last 24 hours, in the 24 hours before, and per hour, for several sites at once.
+     *
+     * @return array<int, array{visitors: int, previous: int, spark: list<int>}>
+     */
+    public function rail(array $siteIds, int $now): array
+    {
+        $out = [];
+        foreach ($siteIds as $id) {
+            $out[(int) $id] = ['visitors' => 0, 'previous' => 0, 'spark' => array_fill(0, 24, 0)];
+        }
+        if ($out === []) {
+            return [];
+        }
+        $ids = array_keys($out);
+        $day = $now - self::DAY;
+        $rows = $this->query('SELECT site_id, COUNT(DISTINCT CASE WHEN ts > ? THEN visitor END) AS cur,
+                COUNT(DISTINCT CASE WHEN ts <= ? THEN visitor END) AS prev
+            FROM footfall_events WHERE site_id IN ('.$this->in($ids).') AND kind = 0 AND ts > ? AND ts <= ? GROUP BY site_id',
+            [$day, $day, ...$ids, $now - 2 * self::DAY, $now]);
+        foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $out[(int) $row['site_id']]['visitors'] = (int) $row['cur'];
+            $out[(int) $row['site_id']]['previous'] = (int) $row['prev'];
+        }
+        $rows = $this->query('SELECT site_id, FLOOR((ts - ? - 1) / 3600) AS b, COUNT(DISTINCT visitor) AS n
+            FROM footfall_events WHERE site_id IN ('.$this->in($ids).') AND kind = 0 AND ts > ? AND ts <= ?
+            GROUP BY site_id, FLOOR((ts - ? - 1) / 3600)', [$day, ...$ids, $day, $now, $day]);
+        foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $bucket = (int) $row['b'];
+            if ($bucket >= 0 && $bucket < 24) {
+                $out[(int) $row['site_id']]['spark'][$bucket] = (int) $row['n'];
+            }
+        }
+        return $out;
+    }
+
     /** Distinct visitors seen in the last five minutes. */
     public function active(int $siteId, int $now): int
     {

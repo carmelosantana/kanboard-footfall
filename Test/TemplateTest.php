@@ -62,23 +62,29 @@ final class TemplateTest extends FootfallTestCase
         $page->show();
         $this->assertStringContainsString('href="https://db-ip.com">IP Geolocation by DB-IP</a>', $html);
         $e = $this->container['helper']->text->e(...);
-        foreach ([$name, $path, $source, $event] as $hostile) {
-            $this->assertStringNotContainsString($hostile, $html);
-            $this->assertStringContainsString($e($hostile), $html);
+        $all = '';
+        foreach (['brief', 'acquisition', 'content', 'audience', 'outcomes', 'experience'] as $view) {
+            $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'range' => 'bogus', 'view' => $view]);
+            $page->show();
+            $all .= $html;
+            $withoutCharts = preg_replace('~<svg (?:class="ff-spark" )?viewBox="[^"]*"[^>]*>.*?</svg>~s', '', $html);
+            $this->assertDoesNotMatchRegularExpression('~<(?:script|img|svg|b>bold)\b~', $withoutCharts, $view);
         }
+        foreach ([$name, $path, $source, $event] as $hostile) {
+            $this->assertStringNotContainsString($hostile, $all);
+            $this->assertStringContainsString($e($hostile), $all);
+        }
+        $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'range' => 'bogus']);
+        $page->show();
         $this->assertSame(1, substr_count($html, '<svg viewBox='));
-        $this->assertStringNotContainsString('data-slot="line-chart"', $html);
-        $this->assertSame(1, preg_match('~<div class="footfall-chart">(<svg\b.*?</svg>)</div>~s', $html, $chart));
-        $this->assertSame(2, substr_count($chart[1], '<path '));
-        $this->assertMatchesRegularExpression('~<h[23]>Devices</h[23]>.*?<th scope="col">Device</th>.*?desktop~s', $html);
-        $this->assertMatchesRegularExpression('~<h[23]>Browsers</h[23]>.*?<th scope="col">Browser</th>.*?Firefox~s', $html);
-        $withoutChart = preg_replace('~<svg viewBox="0 0 600 200"[^>]*>.*?</svg>~s', '', $html);
-        $this->assertDoesNotMatchRegularExpression('~<(?:script|img|svg|b>bold)\b~', $withoutChart);
-        $this->assertMatchesRegularExpression('~<option[^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
+        $this->assertSame(1, preg_match('~<div class="ff-canvas">.*?(<svg viewBox="0 0 1000 300".*?</svg>)~s', $html, $chart));
+        $this->assertSame(3, substr_count($chart[1], '<path '), 'Grid, area and line; no comparison was asked for.');
+        $this->assertStringContainsString('<span class="ff-lab">Desktop</span>', $all);
+        $this->assertMatchesRegularExpression('~tab%5Btech%5D=browser">Browsers</a>~', $all, 'Browsers is a tab because Firefox rows exist.');
         $this->assertMatchesRegularExpression('~<h[12][^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
-        $this->assertStringContainsString('x:y', $html);
-        $this->assertStringContainsString('/a&amp;lt;b', $html);
-        $this->assertMatchesRegularExpression('~aria-current="page"[^>]*>7d</a>~', $html);
+        $this->assertStringContainsString('x:y', $all);
+        $this->assertStringContainsString('/a&amp;lt;b', $all);
+        $this->assertMatchesRegularExpression('~aria-current="true"[^>]*>7d</a>~', $html);
         $this->assertSame(1, preg_match('~<pre[^>]*><code[^>]*>(.*?)</code></pre>~s', $html, $match));
         $helper = $this->container['helper']->footfall;
         $this->assertSame($helper->tag(['public_id' => $publicId]), html_entity_decode($match[1], ENT_QUOTES));

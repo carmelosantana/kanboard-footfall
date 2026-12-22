@@ -28,6 +28,12 @@ final class FootfallHelper extends Base
         return $public;
     }
 
+    /** The named template variables, for passing a page's parameters on to a partial. */
+    public function only(array $vars, array $names): array
+    {
+        return array_intersect_key($vars, array_flip($names));
+    }
+
     public function text(string $value): string
     {
         return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);

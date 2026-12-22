@@ -32,6 +32,77 @@ final class Goals extends Base
         return $this->db->table('footfall_goals')->eq('site_id', $siteId)->asc('id')->findAll();
     }
 
+    public const FUNNELS_PER_SITE = 10;
+    public const FUNNEL_STEPS = [2, 5];
+
+    /** @param list<array{string, string}> $steps [kind, pattern] pairs */
+    public function createFunnel(int $siteId, string $name, array $steps): int
+    {
+        $name = trim($name);
+        $steps = array_values($steps);
+        if ($name === '' || mb_strlen($name) > 80 || count($steps) < self::FUNNEL_STEPS[0] || count($steps) > self::FUNNEL_STEPS[1]
+            || $this->db->table('footfall_funnels')->eq('site_id', $siteId)->count() >= self::FUNNELS_PER_SITE) {
+            return 0;
+        }
+        foreach ($steps as $step) {
+            if (!is_array($step) || count($step) !== 2 || !in_array($step[0], self::KINDS, true) || !is_string($step[1])
+                || !$this->validPattern($step[0], $step[1])) {
+                return 0;
+            }
+        }
+        $json = json_encode(array_map(static fn (array $step): array => [$step[0], $step[1]], $steps), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (strlen($json) > 1500) {
+            return 0;
+        }
+        return (int) $this->db->table('footfall_funnels')->persist(['site_id' => $siteId, 'name' => $name, 'steps' => $json]);
+    }
+
+    /** @return list<array{id: int, name: string, steps: list<array{string, string}>}> */
+    public function funnels(int $siteId): array
+    {
+        $out = [];
+        foreach ($this->db->table('footfall_funnels')->eq('site_id', $siteId)->asc('id')->findAll() as $row) {
+            $steps = json_decode($row['steps'], true);
+            if (is_array($steps)) {
+                $out[] = ['id' => (int) $row['id'], 'name' => $row['name'], 'steps' => $steps];
+            }
+        }
+        return $out;
+    }
+
+    public function removeFunnel(int $siteId, int $funnelId): bool
+    {
+        $query = $this->db->table('footfall_funnels')->eq('site_id', $siteId)->eq('id', $funnelId);
+        return $query->exists() && $this->db->table('footfall_funnels')->eq('site_id', $siteId)->eq('id', $funnelId)->remove();
+    }
+
+    /** A chart annotation on a UTC day (YYYY-MM-DD). */
+    public function addNote(int $siteId, string $date, string $text, int $userId): int
+    {
+        $text = trim(Normalize::stripControl($text));
+        if (!preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $m) || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+            || $text === '' || mb_strlen($text) > 190) {
+            return 0;
+        }
+        return (int) $this->db->table('footfall_notes')->persist([
+            'site_id' => $siteId, 'day' => (int) ($m[1].$m[2].$m[3]), 'text' => $text, 'user_id' => $userId,
+        ]);
+    }
+
+    /** @return list<array{id: int, day: int, text: string}> */
+    public function notes(int $siteId, int $firstDay, int $lastDay): array
+    {
+        return array_map(static fn (array $row): array => ['id' => (int) $row['id'], 'day' => (int) $row['day'], 'text' => $row['text']],
+            $this->db->table('footfall_notes')->columns('id', 'day', 'text')->eq('site_id', $siteId)
+                ->gte('day', $firstDay)->lte('day', $lastDay)->asc('day')->asc('id')->limit(50)->findAll());
+    }
+
+    public function removeNote(int $siteId, int $noteId): bool
+    {
+        $query = $this->db->table('footfall_notes')->eq('site_id', $siteId)->eq('id', $noteId);
+        return $query->exists() && $this->db->table('footfall_notes')->eq('site_id', $siteId)->eq('id', $noteId)->remove();
+    }
+
     public function validPattern(string $kind, string $pattern): bool
     {
         return $kind === 'event'

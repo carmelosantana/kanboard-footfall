@@ -28,9 +28,9 @@ final class PageControllerTest extends FootfallTestCase
         $response->expects($this->once())->method('html')->willReturnCallback(function (string $html): void {
             $this->assertMatchesRegularExpression('~<title>\s*Analytics project &gt; Analytics\s*</title>~', $html);
             $this->assertStringContainsString('class="sidebar"', $html);
-            $this->assertStringContainsString('<select id="footfall-site-picker" name="site_id">', $html);
+            $this->assertStringContainsString('<header class="ff-head">', $html);
             $this->assertSame(1, preg_match_all('~<h1\b~', $html));
-            $this->assertStringContainsString('<label class="footfall-visually-hidden" for="footfall-site-picker">Site</label>', $html);
+            $this->assertStringContainsString('<h2>Example</h2>', $html);
         });
         (new FootfallController($this->container))->show();
     }
@@ -171,11 +171,11 @@ final class PageControllerTest extends FootfallTestCase
         };
 
         $page = $show();
-        $this->assertStringContainsString('data-state="waiting"> <span>No data yet</span>', $page);
-        $this->assertStringContainsString('Waiting for the first view from example.com', $page);
+        $this->assertStringContainsString('data-state="waiting">Waiting for the first hit</span>', $page);
+        $this->assertStringContainsString('<strong>No visits recorded yet</strong> for example.com.', $page);
         $this->assertStringContainsString('https://kb.example in script-src and connect-src', $page);
         $this->assertStringContainsString('this site&#039;s tag', $page);
-        $this->assertStringNotContainsString('Not counted in the last 7 days', $page);
+        $this->assertStringNotContainsString('Turned away in the last 7 days', $page);
 
         // The shared row for unknown ids belongs to every project, so it stays off the page.
         foreach ([[$site, 'domain', 1203], [$site, 'bot', 4], [0, 'site', 7777]] as [$id, $reason, $hits]) {
@@ -183,26 +183,26 @@ final class PageControllerTest extends FootfallTestCase
         }
         $page = $show();
         $this->assertStringContainsString('Hits arrived from a page that is not on example.com', $page);
-        $this->assertStringContainsString('<dt>Another domain</dt> <dd>1,203</dd>', $page);
-        $this->assertStringContainsString('<dt>Known bots</dt> <dd>4</dd>', $page);
+        $this->assertStringContainsString('<th scope="row">Another domain</th><td>1,203</td>', $page);
+        $this->assertStringContainsString('<th scope="row">Known bots</th><td>4</td>', $page);
         $this->assertStringNotContainsString('7,777', $page);
 
         $this->pageView($site, $now - 3 * 86400);
         $page = $show();
-        $this->assertStringContainsString('data-state="degraded"> <span>No recent hits</span>', $page);
+        $this->assertStringContainsString('data-state="quiet">No recent hits</span>', $page);
         $this->assertStringContainsString('No hits in the last 24 hours', $page);
-        $this->assertStringContainsString('data-slot="stat-tile"', $page);
+        $this->assertStringContainsString('class="ff-kpis"', $page);
 
         $this->pageView($site, $now - 60);
         $page = $show();
-        $this->assertStringContainsString('data-state="running"> <span>Receiving</span>', $page);
+        $this->assertStringContainsString('data-state="receiving">Receiving</span>', $page);
         $this->assertStringNotContainsString('data-slot="callout"', $page);
-        $this->assertStringContainsString('<dt>Hits in the last 24 hours</dt> <dd>1</dd>', $page);
-        $this->assertSame(1, substr_count($page, '<dt>Another domain</dt>'));
+        $this->assertStringContainsString('1 hits in 24 hours', $page);
+        $this->assertSame(1, substr_count($page, 'Another domain'), 'Drops stay listed under how numbers are counted.');
 
         $this->sites->setEnabled($project, $site, false);
         $page = $show();
-        $this->assertStringContainsString('data-state="paused"> <span>Paused</span>', $page);
+        $this->assertStringContainsString('data-state="paused">Paused</span>', $page);
         $this->assertStringNotContainsString('Receiving', $page);
         $this->assertStringContainsString('Counting is paused', $page);
     }
