@@ -41,6 +41,17 @@ final class FootfallController extends BaseController
         ) + ['siteRoute' => $siteRoute, 'projectRoute' => $route]));
     }
 
+    /** The range's series or one dimension as CSV. */
+    public function export(): void
+    {
+        $project = $this->getProject();
+        $site = $this->pickSite((int) $project['id'], $this->footfallSites->forProject((int) $project['id']));
+        if ($site === null) {
+            throw new AccessForbiddenException();
+        }
+        $this->dashExport($site);
+    }
+
     /** Realtime figures for the poll on the Brief: active visitors, views per minute, the latest hits. */
     public function live(): void
     {

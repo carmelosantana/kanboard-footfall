@@ -511,3 +511,6 @@ a.ff-row[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ff-fg); font-weight
 .ff-heat-map .ff-sil { filter: blur(2px); }
 .ff-heat-map .ff-sil .c { fill: var(--chart-2); }
 .ff-heat-el th code { display: block; padding: 0; border: 0; background: none; font-size: 11.5px; color: var(--ff-dim); overflow: hidden; text-overflow: ellipsis; }
+.ff-cardfoot { margin: 8px 0 0; text-align: right; font-size: 12px; }
+.ff-cardfoot:empty { display: none; }
+.ff-csv { color: var(--ff-dim); text-decoration: underline; }

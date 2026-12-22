@@ -35,6 +35,17 @@ final class DashHelper extends Base
         $this->state = $state;
     }
 
+    /** A CSV download of the range's series, or of one dimension, where the page offers exports (not on share links). */
+    public function csvLink(?string $dim = null): string
+    {
+        [$controller, , $params] = $this->base;
+        if (!in_array($controller, ['FootfallController', 'FootfallGlobalController'], true)) {
+            return '';
+        }
+        $params += array_intersect_key($this->state, array_flip(['range', 'from', 'to', 'f'])) + ($dim === null ? [] : ['dim' => $dim]);
+        return '<a class="ff-csv" href="'.$this->helper->url->href($controller, 'export', $params).'" download>CSV</a>';
+    }
+
     /** A URL for the current state with $change applied. Null removes a key; f, tab and sort merge one level deep. */
     public function href(array $change = []): string
     {
@@ -274,7 +285,8 @@ final class DashHelper extends Base
         $head = '<thead><tr>'.$th('label', $this->e($this->dimNames($dim)[1])).$th('visitors', $app ? t('Users') : t('Visitors'))
             .($compare ? $th('change', t('Change')) : '').$th('views', $dim === 'event' ? t('Count') : t('Views'), true)
             .$th('visits', $app ? t('Sessions') : t('Visits'), true).'</tr></thead>';
-        return $this->card($id, $title, $pre.'<div class="ff-scroll"><table class="ff-t">'.$head.'<tbody>'.$body.'</tbody></table></div>', '', $tabs);
+        return $this->card($id, $title, $pre.'<div class="ff-scroll"><table class="ff-t">'.$head.'<tbody>'.$body.'</tbody></table></div>'
+            .($app ? '' : '<p class="ff-cardfoot">'.$this->csvLink($dim).'</p>'), '', $tabs);
     }
 
     /**

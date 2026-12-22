@@ -40,4 +40,5 @@ $chartLabel = t('Visitors');
         <?php endforeach ?>
     </ul>
     <?= $d->chart($page['series'], $page['prevSeries'], $metric, $chartLabel, $page['q']->unit, $page['notes'], $cmpLabel, $page['q']->now) ?>
+    <p class="ff-cardfoot"><?= $d->csvLink() ?></p>
 </article>

@@ -31,7 +31,7 @@ final class ShareTest extends FootfallTestCase
         $this->assertStringContainsString('Shop &lt;b&gt;', $html);
         $this->assertStringContainsString('token='.$token, $html, 'Links inside the page keep the token.');
         $this->assertStringContainsString('aria-current="page">Content', $html);
-        foreach (['FootfallSiteController', 'project_id=', 'footfall.js', 'Setup'] as $hidden) {
+        foreach (['FootfallSiteController', 'project_id=', 'footfall.js', 'Setup', 'action=export'] as $hidden) {
             $this->assertStringNotContainsString($hidden, $html, $hidden);
         }
         $this->assertSame('noindex, nofollow', $headers['X-Robots-Tag'] ?? null);
