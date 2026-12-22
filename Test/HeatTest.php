@@ -47,6 +47,24 @@ final class HeatTest extends FootfallTestCase
         $this->assertSame(1, $db->table('footfall_events')->count(), 'A beacon is not a page view.');
     }
 
+    public function testFullBeaconWritesOncePerHeatTableForNewAndExistingCounters(): void
+    {
+        $clicks = [];
+        for ($i = 0; $i < Heat::CLICKS_MAX; $i++) {
+            $clicks[] = ['button#item'.$i, 'Buy', 3, $i, 1];
+        }
+        $db = $this->container['db'];
+        $queries = $db->getStatementHandler();
+        for ($i = 0; $i < 2; $i++) {
+            $before = $queries->getNbQueries();
+            $this->container['footfallHeat']->add($this->siteId, self::DAY, '/', 'desktop', $clicks, 7);
+            $this->assertSame(3, $queries->getNbQueries() - $before);
+        }
+        $this->assertSame(Heat::CLICKS_MAX, $db->table('footfall_heat_el')->eq('clicks', 2)->eq('rage', 2)->count());
+        $this->assertSame(Heat::CLICKS_MAX, $db->table('footfall_heat_grid')->eq('clicks', 2)->count());
+        $this->assertSame(1, $db->table('footfall_heat_scroll')->eq('views', 2)->count());
+    }
+
     public function testHeatIsKeptOnlyWhenTheSiteTurnedItOn(): void
     {
         $this->assertSame('stored', $this->hit(['p' => '/']));

@@ -4,7 +4,6 @@ namespace Kanboard\Plugin\Footfall\Model;
 
 use Kanboard\Core\Base;
 use PDO;
-use Throwable;
 
 /**
  * Heatmap counters. Clicks are kept per element (a short selector and a label) and per cell of a coarse page grid,
@@ -60,14 +59,11 @@ final class Heat extends Base
             $cells[$key]['clicks']++;
         }
         $base = ['site_id' => $siteId, 'day' => $day, 'path' => $path, 'device' => $device];
-        foreach ($elements as $key => $row) {
-            $this->bump('footfall_heat_el', $siteId, $day, $key, ['clicks' => $row['clicks'], 'rage' => $row['rage']], $base + $row);
-        }
-        foreach ($cells as $key => $row) {
-            $this->bump('footfall_heat_grid', $siteId, $day, $key, ['clicks' => $row['clicks']], $base + $row);
-        }
+        $this->bump('footfall_heat_el', $base, $elements, ['clicks', 'rage']);
+        $this->bump('footfall_heat_grid', $base, $cells, ['clicks']);
         if ($band !== null) {
-            $this->bump('footfall_heat_scroll', $siteId, $day, self::key($path, $device, 'band', (string) $band), ['views' => 1], $base + ['band' => $band, 'views' => 1]);
+            $key = self::key($path, $device, 'band', (string) $band);
+            $this->bump('footfall_heat_scroll', $base, [$key => ['band' => $band, 'views' => 1]], ['views']);
         }
     }
 
@@ -140,24 +136,30 @@ final class Heat extends Base
         return substr(hash('sha256', implode("\0", $parts)), 0, 16);
     }
 
-    /** Adds to a counter row, inserting it first if it is new. A racing insert falls back to the update. */
-    private function bump(string $table, int $siteId, int $day, string $key, array $add, array $row): void
+    /** One atomic upsert per table. Each key appears once, with at most 30 rows per beacon. */
+    private function bump(string $table, array $base, array $rows, array $counters): void
     {
-        $set = implode(', ', array_map(static fn (string $col): string => "$col = $col + ?", array_keys($add)));
-        $update = "UPDATE $table SET $set WHERE site_id = ? AND day = ? AND hkey = ?";
-        $values = [...array_values($add), $siteId, $day, $key];
-        $statement = $this->db->execute($update, $values);
-        if ($statement !== false && $statement->rowCount() > 0) {
+        if ($rows === []) {
             return;
         }
-        try {
-            if ($this->db->table($table)->insert($row + ['hkey' => $key])) {
-                return;
-            }
-        } catch (Throwable) {
-            // Another request inserted the row first.
+
+        $columns = array_keys($base + ['hkey' => ''] + reset($rows));
+        $tuple = '('.implode(', ', array_fill(0, count($columns), '?')).')';
+        $values = [];
+        // Take overlapping counter locks in the same order across concurrent beacons.
+        ksort($rows, SORT_STRING);
+        foreach ($rows as $key => $row) {
+            array_push($values, ...array_values($base + ['hkey' => $key] + $row));
         }
-        $this->db->execute($update, $values);
+
+        $mysql = $this->db->getConnection()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $updates = [];
+        foreach ($counters as $column) {
+            $updates[] = $mysql ? "$column = $column + VALUES($column)" : "$column = $table.$column + excluded.$column";
+        }
+        $sql = "INSERT INTO $table (".implode(', ', $columns).') VALUES '.implode(', ', array_fill(0, count($rows), $tuple))
+            .($mysql ? ' ON DUPLICATE KEY UPDATE ' : ' ON CONFLICT (site_id, day, hkey) DO UPDATE SET ').implode(', ', $updates);
+        $this->db->execute($sql, $values);
     }
 
     private function query(string $sql, array $params): array
