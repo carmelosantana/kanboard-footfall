@@ -8,7 +8,7 @@ use Kanboard\Plugin\Footfall\Model\Geo\Sources;
 trait DashPage
 {
     /** URL state the page keeps in its links: range, comparison, filters, chapter, chart metric, card tabs and sorts. */
-    private static array $dashState = ['range', 'from', 'to', 'compare', 'f', 'view', 'metric', 'tab', 'sort'];
+    private static array $dashState = ['range', 'from', 'to', 'compare', 'f', 'view', 'metric', 'tab', 'sort', 'heat', 'hdev'];
 
     /**
      * Everything templates/dash/page.php needs for one site.
@@ -29,7 +29,7 @@ trait DashPage
         $siteId = (int) $site['id'];
         $hasData = $this->footfallStats->hasData($siteId);
         $page = $hasData ? $this->footfallDashboard->build($site, $state, $now) : [];
-        $clean = $hasData ? $page['q']->params() + array_intersect_key($state, array_flip(['view', 'metric', 'tab', 'sort'])) : [];
+        $clean = $hasData ? $page['q']->params() + array_intersect_key($state, array_flip(['view', 'metric', 'tab', 'sort', 'heat', 'hdev'])) : [];
         $this->helper->footfallDash->context($controller, $action, $route, $clean);
 
         return [

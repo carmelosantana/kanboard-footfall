@@ -502,3 +502,12 @@ a.ff-row[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ff-fg); font-weight
 .ff-settings .ff-t code { overflow-wrap: normal; word-break: normal; }
 .ff-form textarea { height: auto; min-height: 0; resize: vertical; }
 .ff-settings code { overflow-wrap: anywhere; }
+
+/* Heatmap card */
+.ff-heat-pages { margin-bottom: 12px; }
+.ff-heat-pages small { color: var(--ff-dim); font-weight: 400; }
+.ff-heat-map { margin: 0; }
+.ff-heat-map figcaption { margin-top: 6px; color: var(--ff-dim); }
+.ff-heat-map .ff-sil { filter: blur(2px); }
+.ff-heat-map .ff-sil .c { fill: var(--chart-2); }
+.ff-heat-el th code { display: block; padding: 0; border: 0; background: none; font-size: 11.5px; color: var(--ff-dim); overflow: hidden; text-overflow: ellipsis; }

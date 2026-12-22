@@ -49,6 +49,33 @@ final class DashboardTest extends FootfallTestCase
         $this->assertArrayNotHasKey('prev_visitors', $sorted['cards']['geo']['rows'][0], 'Without compare there is no previous column.');
     }
 
+    public function testExperienceShowsTheHeatOfOnePageWhenHeatmapsAreOn(): void
+    {
+        $heat = $this->container['footfallHeat'];
+        foreach ([20261212, 20261211, 20261101] as $day) {
+            for ($i = 0; $i < 3; $i++) {
+                $heat->add($this->siteId, $day, '/pricing', 'desktop', [['#buy', 'Buy', 4, 12, 0], ['a.home', 'Home', 0, 0, 0]], 9);
+            }
+            $heat->add($this->siteId, $day, '/', 'mobile', [['#menu', 'Menu', 19, 1, 0]], 2);
+        }
+        $params = ['view' => 'experience', 'range' => '7d'];
+        $this->assertArrayNotHasKey('heat', $this->dashboard->build($this->sites->byId($this->siteId), $params, self::NOW), 'Heatmaps are off.');
+
+        $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['heatmaps' => 1]));
+        $site = $this->sites->byId($this->siteId);
+        $heatPage = $this->dashboard->build($site, $params, self::NOW)['heat'];
+        $this->assertSame(['/pricing', 'desktop'], [$heatPage['path'], $heatPage['device']], 'The most viewed page comes first.');
+        $this->assertSame(['/pricing', '/'], array_column($heatPage['pages'], 'path'));
+        $this->assertSame([['#buy', 6], ['a.home', 6]], array_map(static fn (array $r): array => [$r['selector'], $r['clicks']], $heatPage['elements']), 'Only the last 7 days count.');
+        $this->assertSame(100.0, $heatPage['reach'][9]);
+        $this->assertSame([['col' => 0, 'line' => 0, 'clicks' => 6], ['col' => 4, 'line' => 12, 'clicks' => 6]], $heatPage['grid']);
+
+        $mobile = $this->dashboard->build($site, $params + ['heat' => '/', 'hdev' => 'mobile'], self::NOW)['heat'];
+        $this->assertSame(['/', 'mobile', []], [$mobile['path'], $mobile['device'], $mobile['elements']], 'Two clicks are below the threshold.');
+        $state = $this->dashboard->state(['heat' => 'javascript:x', 'hdev' => 'tv']);
+        $this->assertSame([null, 'desktop'], [$state['heat'], $state['hdev']]);
+    }
+
     public function testTheBriefHasAVerdictMoversAndRealtime(): void
     {
         $page = $this->dashboard->build($this->sites->byId($this->siteId), ['range' => '24h', 'compare' => 'prev'], self::NOW);

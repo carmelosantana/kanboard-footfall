@@ -62,12 +62,16 @@ final class TemplateTest extends FootfallTestCase
         $page->show();
         $this->assertStringContainsString('href="https://db-ip.com">IP Geolocation by DB-IP</a>', $html);
         $e = $this->container['helper']->text->e(...);
+        $this->assertTrue($this->sites->updateOptions($project, $site, ['heatmaps' => 1]));
+        for ($i = 0; $i < 5; $i++) {
+            $this->container['footfallHeat']->add($site, $day, $path, 'desktop', [[$source, $event, 1, 1, 0]], 5);
+        }
         $all = '';
         foreach (['brief', 'acquisition', 'content', 'audience', 'outcomes', 'experience'] as $view) {
             $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'range' => 'bogus', 'view' => $view]);
             $page->show();
             $all .= $html;
-            $withoutCharts = preg_replace('~<svg (?:class="ff-spark" )?viewBox="[^"]*"[^>]*>.*?</svg>~s', '', $html);
+            $withoutCharts = preg_replace('~<svg (?:class="ff-(?:spark|sil)" )?viewBox="[^"]*"[^>]*>.*?</svg>~s', '', $html);
             $this->assertDoesNotMatchRegularExpression('~<(?:script|img|svg|b>bold)\b~', $withoutCharts, $view);
         }
         foreach ([$name, $path, $source, $event] as $hostile) {
@@ -88,7 +92,7 @@ final class TemplateTest extends FootfallTestCase
         $this->assertMatchesRegularExpression('~aria-current="true"[^>]*>7d</a>~', $html);
         $this->assertSame(1, preg_match('~<pre[^>]*><code[^>]*>(.*?)</code></pre>~s', $html, $match));
         $helper = $this->container['helper']->footfall;
-        $this->assertSame($helper->tag(['public_id' => $publicId]), html_entity_decode($match[1], ENT_QUOTES));
+        $this->assertSame($helper->tag(['public_id' => $publicId, 'heatmaps' => 1]), html_entity_decode($match[1], ENT_QUOTES));
 
         $manager->edit();
         $this->assertStringContainsString('value="'.$e($name).'"', $html);

@@ -30,6 +30,7 @@ final class Dashboard extends Base
         'audience' => ['geo', 'tech'],
     ];
     public const APP_CARDS = ['scr', 'rel', 'dev'];
+    public const HEAT_DEVICES = ['desktop', 'mobile', 'tablet'];
     private const ROWS = 50;
 
     public function state(array $params): array
@@ -49,7 +50,10 @@ final class Dashboard extends Base
                 $sort[$card] = [$m[1], $m[2]];
             }
         }
-        return ['view' => $view, 'metric' => $metric, 'tab' => $tab, 'sort' => $sort];
+        $heat = $params['heat'] ?? null;
+        $heat = is_string($heat) && str_starts_with($heat, '/') && strlen($heat) <= Limits::PATH_MAX && Normalize::stripControl($heat) === $heat ? $heat : null;
+        $device = in_array($params['hdev'] ?? '', self::HEAT_DEVICES, true) ? $params['hdev'] : 'desktop';
+        return ['view' => $view, 'metric' => $metric, 'tab' => $tab, 'sort' => $sort, 'heat' => $heat, 'hdev' => $device];
     }
 
     public function build(array $site, array $params, int $now): array
@@ -108,12 +112,35 @@ final class Dashboard extends Base
                 break;
             case 'experience':
                 $page['vitals'] = $report->vitals($q);
+                if ((int) ($site['heatmaps'] ?? 0) === 1) {
+                    $page['heat'] = $this->heat($siteId, $q, $state);
+                }
                 break;
         }
         foreach (self::VIEW_CARDS[$state['view']] ?? [] as $card) {
             $page['cards'][$card] = $this->card($q, $cmp, $card, $state);
         }
         return $page;
+    }
+
+    /** One page's heat: the pages that have some, its top elements, scroll reach and click grid for one device. */
+    private function heat(int $siteId, Query $q, array $state): array
+    {
+        $heat = $this->footfallHeat;
+        [$first, $last] = [$q->firstDay(), $q->lastDay()];
+        $pages = $heat->pages($siteId, $first, $last);
+        $path = $state['heat'] ?? ($pages[0]['path'] ?? null);
+        if ($path === null) {
+            return ['pages' => [], 'path' => null, 'device' => $state['hdev'], 'elements' => [], 'reach' => [], 'grid' => []];
+        }
+        return [
+            'pages' => $pages,
+            'path' => $path,
+            'device' => $state['hdev'],
+            'elements' => $heat->elements($siteId, $path, $first, $last),
+            'reach' => $heat->reach($siteId, $path, $first, $last),
+            'grid' => $heat->grid($siteId, $path, $state['hdev'], $first, $last),
+        ];
     }
 
     /**
