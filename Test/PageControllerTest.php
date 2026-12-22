@@ -35,6 +35,22 @@ final class PageControllerTest extends FootfallTestCase
         (new FootfallController($this->container))->show();
     }
 
+    public function testAQuietAppSaysHowManyPeopleRatherThanAnAverageOfZero(): void
+    {
+        $project = $this->project();
+        $site = $this->sites->create($project, 'Phone', '', time(), 'app');
+        $this->pageView($site, time() - 3600);
+        $this->member($project, $this->login('viewer'), Role::PROJECT_VIEWER);
+        $this->pageRequest(['controller' => 'FootfallController', 'action' => 'show', 'plugin' => 'Footfall',
+            'project_id' => $project, 'site_id' => $site, 'range' => '30d'], ajax: false);
+        $html = $this->captureHtml();
+        (new FootfallController($this->container))->show();
+
+        $this->assertStringNotContainsString('>0 people<', $html->last);
+        $this->assertStringContainsString('<strong>1 person</strong> used Phone in this period', $html->last);
+        $this->assertStringContainsString('They opened 1 session of', $html->last);
+    }
+
     public function testProjectAccessMapsAndSiteScoping(): void
     {
         $page = new FootfallController($this->container);

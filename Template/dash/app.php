@@ -7,13 +7,16 @@ $t = $page['totals'];
 $p = $page['previous'];
 $days = max(1, count($page['q']->dayStarts()));
 $daily = (int) round($t['visitors'] / $days);
+// Below one a day, an average reads as "0 people": say how many used it in the period instead.
+$quiet = $daily < 1;
+$people = static fn (int $n): string => $n === 1 ? t('1 person') : t('%s people', $d->int($n));
 $delta = Display::delta($daily, $p === null ? null : (int) round($p['visitors'] / $days));
 $kpis = [['visitors', t('Users, added up per day'), false, true], ['visits', t('Sessions'), false, true], ['views', t('Screens'), false, true], ['visit_seconds', t('Session time'), false, false]];
 ?>
 <div class="ff-verdict">
     <div class="ff-say">
-        <p class="ff-lede"><strong><?= t('%s people', $d->int($daily)) ?></strong> <?= t('use %s on an average day', $d->e($site['name'])) ?><?= $delta['dir'] !== 'none' ? ', <em class="'.Display::tone($delta['dir']).'">'.$d->e(explode(' than', Display::verdictPhrase($delta))[0]).'</em> '.t('than the period before') : '' ?>.</p>
-        <p class="ff-lede2"><?= t('They opened %s sessions of %s on average.', $d->int($t['visits']), $d->duration($t['visit_seconds'])) ?></p>
+        <p class="ff-lede"><?php if ($quiet): ?><strong><?= $people((int) $t['visitors']) ?></strong> <?= t('used %s in this period', $d->e($site['name'])) ?><?php else: ?><strong><?= $people($daily) ?></strong> <?= $daily === 1 ? t('uses %s on an average day', $d->e($site['name'])) : t('use %s on an average day', $d->e($site['name'])) ?><?php endif ?><?= !$quiet && $delta['dir'] !== 'none' ? ', <em class="'.Display::tone($delta['dir']).'">'.$d->e(explode(' than', Display::verdictPhrase($delta))[0]).'</em> '.t('than the period before') : '' ?>.</p>
+        <p class="ff-lede2"><?= (int) $t['visits'] === 1 ? t('They opened 1 session of %s.', $d->duration($t['visit_seconds'])) : t('They opened %s sessions of %s on average.', $d->int($t['visits']), $d->duration($t['visit_seconds'])) ?></p>
         <p class="ff-note"><b><?= t('Why there is no monthly figure.') ?></b> <?= t('Apps send no identifier that lasts beyond a day, so a person counts once per day they use the app. Monthly active users would need a lasting ID, which Footfall does not keep.') ?></p>
     </div>
 </div>
