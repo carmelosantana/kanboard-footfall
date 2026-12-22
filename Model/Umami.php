@@ -64,7 +64,8 @@ final class Umami extends Base
         if (!is_array($data) || array_is_list($data)) {
             return $this->reply(400, ['message' => 'Bad request.']);
         }
-        [$status, $reply] = $this->one($data, $server, $ip, $now);
+        $sites = [];
+        [$status, $reply] = $this->one($data, $server, $ip, $now, $sites);
         return $this->reply($status, $reply);
     }
 
@@ -76,10 +77,11 @@ final class Umami extends Base
         }
         [$details, $cache] = $this->footfallIngest->batched(function () use ($items, $server, $ip, $now): array {
             $details = [];
+            $sites = [];
             $cache = null;
             foreach ($items as $index => $item) {
                 [$status, $reply] = is_array($item) && !array_is_list($item)
-                    ? $this->one($item, $server, $ip, $now)
+                    ? $this->one($item, $server, $ip, $now, $sites)
                     : [400, ['message' => 'Bad request.']];
                 if ($status >= 400) {
                     $details[] = ['index' => $index, 'response' => $reply];
@@ -99,14 +101,18 @@ final class Umami extends Base
     }
 
     /** @return array{int, array} */
-    private function one(array $data, array $server, string $ip, int $now): array
+    private function one(array $data, array $server, string $ip, int $now, array &$sites): array
     {
         $type = $data['type'] ?? null;
         $payload = $data['payload'] ?? null;
         if (!is_string($type) || !is_array($payload) || array_is_list($payload) || !is_string($payload['website'] ?? null)) {
             return [400, ['message' => 'Bad request.']];
         }
-        $site = $this->footfallSites->byUuid($payload['website']);
+        $uuid = strtolower($payload['website']);
+        if (!array_key_exists($uuid, $sites)) {
+            $sites[$uuid] = $this->footfallSites->byUuid($uuid);
+        }
+        $site = $sites[$uuid];
         if ($site === null || $site['kind'] !== 'web') {
             return [400, ['message' => 'Website not found.']];
         }

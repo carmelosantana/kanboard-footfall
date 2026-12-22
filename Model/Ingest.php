@@ -17,7 +17,7 @@ class Ingest extends Base
     public const VISIT_GAP = 1800;
     public const VITALS = ['lcp' => 60000, 'inp' => 60000, 'cls' => 10, 'fcp' => 60000, 'ttfb' => 60000];
 
-    /** Rate counts read once per batch and counted forward in memory, so a batch costs two reads, not two per hit. */
+    /** One request (same IP, headers and time). Count successful hits forward per site and visitor. */
     private ?array $memo = null;
 
     /**
@@ -120,8 +120,7 @@ class Ingest extends Base
             return $this->drop($siteId, $day, 'rate');
         }
         $visitor = $this->visitor($siteId, $ip, $userAgent, $now);
-        [$recent, $visit] = $this->memo === null ? $this->visitorWindow($siteId, $visitor, $now)
-            : ($this->memo['visitor'][$siteId.':'.$visitor] ??= $this->visitorWindow($siteId, $visitor, $now));
+        [$recent, $visit] = $this->visitorWindow($siteId, $visitor, $now);
         if ($recent >= Limits::VISITOR_PER_MINUTE) {
             return $this->drop($siteId, $day, 'rate');
         }
@@ -142,7 +141,8 @@ class Ingest extends Base
             'device' => $hit['device'] ?? UserAgent::device($userAgent),
             'browser' => $hit['browser'] ?? UserAgent::browser($userAgent),
             'os' => $hit['os'] ?? UserAgent::os($userAgent),
-            'country' => $this->footfallLookup->country($ip, $server),
+            'country' => $this->memo === null ? $this->footfallLookup->country($ip, $server)
+                : ($this->memo['country'] ??= $this->footfallLookup->country($ip, $server)),
             'name' => $name,
             'screen' => (string) ($hit['screen'] ?? ''),
             'lang' => Normalize::language((string) ($hit['lang'] ?? '')),
@@ -253,7 +253,7 @@ class Ingest extends Base
     public function visitor(int $siteId, string $ip, string $userAgent, int $now): string
     {
         $day = (int) gmdate('Ymd', $now);
-        $salt = $this->db->table('footfall_salts')->eq('day', $day)->findOneColumn('salt');
+        $salt = $this->memo['salt'][$day] ?? $this->db->table('footfall_salts')->eq('day', $day)->findOneColumn('salt');
         if ($salt === false) {
             $salt = bin2hex(random_bytes(32));
             if ($this->db->table('footfall_salts')->insert(['day' => $day, 'salt' => $salt])) {
@@ -268,6 +268,9 @@ class Ingest extends Base
             }
         }
 
+        if ($this->memo !== null) {
+            $this->memo['salt'][$day] = $salt;
+        }
         return substr(hash('sha256', $salt.$siteId.$ip.$userAgent), 0, 32);
     }
 
@@ -388,6 +391,10 @@ class Ingest extends Base
      */
     private function visitorWindow(int $siteId, string $visitor, int $now): array
     {
+        $key = $siteId.':'.$visitor;
+        if (isset($this->memo['visitor'][$key])) {
+            return $this->memo['visitor'][$key];
+        }
         $query = $this->db->getConnection()->prepare(
             'SELECT ts, visit FROM footfall_events WHERE site_id = ? AND visitor = ? AND ts > ? AND ts <= ?
              ORDER BY ts DESC LIMIT '.(Limits::VISITOR_PER_MINUTE + 1)
@@ -400,6 +407,9 @@ class Ingest extends Base
             if ((int) $row['ts'] > $now - 60) {
                 $recent++;
             }
+        }
+        if ($this->memo !== null) {
+            $this->memo['visitor'][$key] = [$recent, $visit];
         }
         return [$recent, $visit];
     }

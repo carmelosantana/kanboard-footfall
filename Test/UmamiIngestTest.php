@@ -3,6 +3,8 @@
 namespace Kanboard\Plugin\Footfall\Test;
 
 use Kanboard\Plugin\Footfall\Model\Umami;
+use PDO;
+use PDOStatement;
 
 final class UmamiIngestTest extends FootfallTestCase
 {
@@ -130,6 +132,31 @@ final class UmamiIngestTest extends FootfallTestCase
         $this->assertSame(400, $this->umami->handle('POST', '/api/batch', [], (string) json_encode($tooMany), $this->server(), self::IP, self::NOW)['status']);
     }
 
+    public function testBatchSharesReadsAndOnlyKeepsVitalsAfterTheFirstView(): void
+    {
+        $payload = ['website' => $this->uuid, 'hostname' => 'shop.test', 'url' => '/pricing'];
+        $view = ['type' => 'event', 'payload' => $payload];
+        $vitals = ['type' => 'performance', 'payload' => $payload + ['lcp' => 250]];
+        $items = [$vitals, $view, $vitals, $view, $vitals];
+        $db = $this->container['db'];
+        $pdo = $db->getConnection();
+        $previous = $pdo->getAttribute(PDO::ATTR_STATEMENT_CLASS);
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [IngestStatementSpy::class]);
+        try {
+            IngestStatementSpy::$reads = [];
+            $this->umami->handle('POST', '/api/batch', [], (string) json_encode($items), $this->server(), self::IP, self::NOW);
+        } finally {
+            $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, $previous);
+        }
+
+        $this->assertCount(2, $this->events());
+        $this->assertSame(2, $db->table('footfall_vitals')->count());
+        $this->assertSame(2, IngestStatementSpy::$reads['events'], 'One site rate check and one visitor window.');
+        foreach (['sites', 'salts', 'state'] as $table) {
+            $this->assertSame(1, IngestStatementSpy::$reads[$table], $table);
+        }
+    }
+
     public function testUmamiRecorderIsToldReplayIsOff(): void
     {
         $config = $this->umami->handle('GET', '/api/websites/'.$this->uuid.'/recorder', [], '', [], self::IP, self::NOW);
@@ -153,5 +180,18 @@ final class UmamiIngestTest extends FootfallTestCase
     private function events(): array
     {
         return $this->container['db']->table('footfall_events')->orderBy('id')->findAll();
+    }
+}
+
+final class IngestStatementSpy extends PDOStatement
+{
+    public static array $reads = [];
+
+    public function execute(?array $params = null): bool
+    {
+        if (preg_match('/^SELECT .*?footfall_(\w+)/is', $this->queryString, $match)) {
+            self::$reads[$match[1]] = (self::$reads[$match[1]] ?? 0) + 1;
+        }
+        return parent::execute($params);
     }
 }
