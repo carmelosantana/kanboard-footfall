@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 — 2026-12-21
+## 1.1.0 — 2026-12-22
 
 - Umami compatibility: Footfall answers Umami's `/api/send` and `/api/batch`, so Umami's own tracker works against
   it, and the Footfall tag reads `data-website-id`, `data-umami-event` and `umami.track()`. What arrives is cut down
