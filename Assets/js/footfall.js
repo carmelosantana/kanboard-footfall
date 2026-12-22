@@ -362,6 +362,19 @@
         const script = document.currentScript;
         const data = script?.dataset || {};
         const site = data.site || data.websiteId;
+        // "Open on page" from Footfall: draw the heatmap over this page instead of counting the visit.
+        const heatLink = /^#footfall-heat=([A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43})$/.exec(location.hash || '');
+        const kanboard = script?.src ? script.src.slice(0, script.src.indexOf('plugins/Footfall/')) : '';
+        if (heatLink && kanboard && script.src.includes('plugins/Footfall/')) {
+            window.__footfallLoaded = true;
+            history.replaceState(history.state ?? null, '', location.pathname + location.search);
+            window.__footfallOverlay = { token: heatLink[1], api: kanboard + '?controller=FootfallUmamiController&action=api&plugin=Footfall&p=/api/heat' };
+            const el = document.createElement('script');
+            el.src = kanboard + 'plugins/Footfall/Assets/js/footfall-overlay.js';
+            el.async = true;
+            document.head.appendChild(el);
+            return;
+        }
         if (!allowed(navigator, storage) || !site) {
             return;
         }

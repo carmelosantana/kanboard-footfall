@@ -4,6 +4,9 @@ namespace Kanboard\Plugin\Footfall\Controller;
 
 use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
+use Kanboard\Plugin\Footfall\Model\Limits;
+use Kanboard\Plugin\Footfall\Model\Normalize;
+use Kanboard\Plugin\Footfall\Model\Query;
 
 final class FootfallController extends BaseController
 {
@@ -50,6 +53,29 @@ final class FootfallController extends BaseController
             throw new AccessForbiddenException();
         }
         $this->dashExport($site);
+    }
+
+    /** "Open on page": a fresh overlay ticket in the fragment of the site's own page. */
+    public function heatOverlay(): void
+    {
+        $project = $this->getProject();
+        $site = $this->pickSite((int) $project['id'], $this->footfallSites->forProject((int) $project['id']));
+        $path = $this->request->getStringParam('heat', '');
+        if ($site === null || $site['kind'] !== 'web' || (int) ($site['heatmaps'] ?? 0) !== 1 || !is_string($path)
+            || !str_starts_with($path, '/') || strlen($path) > Limits::PATH_MAX || Normalize::stripControl($path) !== $path) {
+            throw new AccessForbiddenException();
+        }
+        $params = [];
+        foreach (['range', 'from', 'to'] as $key) {
+            $value = $this->request->getStringParam($key, null);
+            if (is_string($value)) {
+                $params[$key] = $value;
+            }
+        }
+        $now = time();
+        $q = Query::fromRequest((int) $site['id'], $params, $now);
+        $token = $this->footfallHeat->overlayToken((int) $site['id'], $path, $q->firstDay(), $q->lastDay(), $now);
+        $this->response->redirect('https://'.$site['domain'].str_replace('#', '%23', $path).'#footfall-heat='.$token);
     }
 
     /** Realtime figures for the poll on the Brief: active visitors, views per minute, the latest hits. */

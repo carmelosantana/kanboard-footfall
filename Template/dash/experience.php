@@ -31,7 +31,7 @@ $names = ['lcp' => 'Largest Contentful Paint', 'inp' => 'Interaction to Next Pai
         </ul>
     <?php endif ?>
     <?= $d->card('vitals', t('Web vitals').' <small>'.t('75th percentile, real visitors').'</small>', (string) ob_get_clean()) ?>
-    <?= $this->render('Footfall:dash/heat', ['page' => $page, 'site' => $site]) ?>
+    <?= $this->render('Footfall:dash/heat', ['page' => $page, 'site' => $site, 'siteRoute' => $siteRoute ?? [], 'shared' => $shared ?? false]) ?>
     <?php if (!($shared ?? false)): ?>
         <?= $this->render('Footfall:dash/replay', ['page' => $page, 'site' => $site, 'canManage' => $canManage ?? false, 'siteRoute' => $siteRoute ?? []]) ?>
     <?php endif ?>

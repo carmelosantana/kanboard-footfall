@@ -19,6 +19,8 @@ final class Heat extends Base
     public const LINES = 400;
     public const BANDS = 10;
     public const K = 5;
+    public const OVERLAY_SECONDS = 1800;
+    private const OVERLAY_ELEMENTS = 50;
 
     /**
      * Click tuples as the tracker sends them: [selector, label, column 0-19, line 0-400, rage 0|1].
@@ -141,6 +143,65 @@ final class Heat extends Base
             WHERE site_id = ? AND path = ? AND device = ? AND day >= ? AND day <= ? GROUP BY col, line HAVING SUM(clicks) >= '.self::K.'
             ORDER BY line, col LIMIT 2000', [$siteId, $path, $device, $firstDay, $lastDay]);
         return array_map(static fn (array $r): array => ['col' => (int) $r['col'], 'line' => (int) $r['line'], 'clicks' => (int) $r['clicks']], $rows);
+    }
+
+    /**
+     * A signed, short-lived ticket for drawing one page's heat over the live page. It travels in the URL fragment, so
+     * the site's server never sees it; anyone holding it can read that page's thresholded counters until it expires.
+     */
+    public function overlayToken(int $siteId, string $path, int $firstDay, int $lastDay, int $now): string
+    {
+        $body = self::b64((string) json_encode(['s' => $siteId, 'p' => $path, 'f' => $firstDay, 'l' => $lastDay, 'e' => $now + self::OVERLAY_SECONDS], JSON_UNESCAPED_SLASHES));
+        return $body.'.'.self::b64(hash_hmac('sha256', $body, $this->overlaySecret(), true));
+    }
+
+    /** @return ?array{site: int, path: string, first: int, last: int} */
+    public function overlayClaims(string $token, int $now): ?array
+    {
+        $parts = explode('.', $token);
+        if (count($parts) !== 2 || !hash_equals(self::b64(hash_hmac('sha256', $parts[0], $this->overlaySecret(), true)), $parts[1])) {
+            return null;
+        }
+        $data = json_decode((string) base64_decode(strtr($parts[0], '-_', '+/'), true), true);
+        if (!is_array($data) || !is_int($data['s'] ?? null) || !is_string($data['p'] ?? null) || !is_int($data['f'] ?? null)
+            || !is_int($data['l'] ?? null) || !is_int($data['e'] ?? null) || $data['e'] < $now) {
+            return null;
+        }
+        return ['site' => $data['s'], 'path' => $data['p'], 'first' => $data['f'], 'last' => $data['l']];
+    }
+
+    /** What the overlay draws: elements and scroll reach over the threshold, for a valid ticket. @return array{int, array} */
+    public function overlay(string $token, int $now): array
+    {
+        $claims = $this->overlayClaims($token, $now);
+        $site = $claims === null ? null : $this->footfallSites->byId($claims['site']);
+        if ($site === null || (int) $site['enabled'] !== 1 || (int) ($site['heatmaps'] ?? 0) !== 1) {
+            return [403, ['message' => 'This heatmap link has expired. Open it again from Footfall.']];
+        }
+        [$siteId, $path, $first, $last] = [(int) $site['id'], $claims['path'], $claims['first'], $claims['last']];
+        return [200, [
+            'path' => $path,
+            'from' => $first,
+            'to' => $last,
+            'elements' => $this->elements($siteId, $path, $first, $last, self::OVERLAY_ELEMENTS),
+            'reach' => $this->reach($siteId, $path, $first, $last),
+        ]];
+    }
+
+    private function overlaySecret(): string
+    {
+        $secret = (string) $this->configModel->get('footfall_heat_secret', '');
+        if (strlen($secret) < 64) {
+            $secret = bin2hex(random_bytes(32));
+            $this->configModel->save(['footfall_heat_secret' => $secret]);
+            $this->memoryCache->flush();
+        }
+        return $secret;
+    }
+
+    private static function b64(string $raw): string
+    {
+        return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
     }
 
     public function prune(int $beforeDay, ?array $siteIds = null): void

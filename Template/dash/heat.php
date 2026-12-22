@@ -73,5 +73,8 @@ ob_start();
         <?php endif ?>
     </div>
 </div>
+<?php if (!($shared ?? false) && ($link = $d->overlayLink($heat['path'], $siteRoute ?? [])) !== ''): ?>
+    <p class="ff-cardfoot"><?= $link ?> <small><?= t('Draws these clicks and scroll reach over the live page. The link works for 30 minutes.') ?></small></p>
+<?php endif ?>
 <?php
 echo $d->card('heat', t('Heatmap').' <small>'.$d->e($heat['path']).'</small>', (string) ob_get_clean(), '', $tools);

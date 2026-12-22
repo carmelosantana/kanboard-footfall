@@ -61,6 +61,10 @@ final class Umami extends Base
                 default => $this->reply(403, ['message' => 'Recording is not supported. Use Footfall replay.']),
             };
         }
+        if ($method === 'GET' && $path === '/api/heat') {
+            [$status, $data] = $this->footfallHeat->overlay(is_string($query['token'] ?? null) ? $query['token'] : '', $now);
+            return $this->reply($status, $data);
+        }
         if ($method === 'GET' && preg_match('~\A/api/websites/[0-9a-fA-F-]{36}/recorder\z~', $path)) {
             return $this->reply(200, ['enabled' => false]);
         }

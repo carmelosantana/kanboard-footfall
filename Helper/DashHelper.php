@@ -46,6 +46,17 @@ final class DashHelper extends Base
         return '<a class="ff-csv" href="'.$this->helper->url->href($controller, 'export', $params).'" download>CSV</a>';
     }
 
+    /** "Open on page": draws this page's heat over the live site in a new tab. Empty without a project route. */
+    public function overlayLink(string $path, array $siteRoute): string
+    {
+        if (!isset($siteRoute['project_id'], $siteRoute['site_id'])) {
+            return '';
+        }
+        $params = $siteRoute + ['plugin' => 'Footfall', 'heat' => $path] + array_intersect_key($this->state, array_flip(['range', 'from', 'to']));
+        return '<a class="ff-open" href="'.$this->helper->url->href('FootfallController', 'heatOverlay', $params).'" target="_blank" rel="noopener">'
+            .t('Open on page').' <span aria-hidden="true">↗</span></a>';
+    }
+
     /** A URL for the current state with $change applied. Null removes a key; f, tab and sort merge one level deep. */
     public function href(array $change = []): string
     {
