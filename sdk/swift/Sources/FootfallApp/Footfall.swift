@@ -3,6 +3,9 @@
 // no device ID, no advertising ID, no stored identifier.
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -10,7 +13,7 @@ import UIKit
 public enum Footfall {
     private static let client = Client()
 
-    /// Starts sending. Call once at launch: `Footfall.start(endpoint: "https://kb.example/footfall/api/app", appKey: "FF-A-...")`.
+    /// Starts sending with an empty queue. Call once at launch: `Footfall.start(endpoint: "https://kb.example/footfall/api/app", appKey: "FF-A-...")`.
     public static func start(endpoint: String, appKey: String, debug: Bool = isDebugBuild) {
         guard let url = URL(string: endpoint) else { return }
         client.configure(url: url, appKey: appKey, system: System.current(debug: debug))
@@ -47,16 +50,23 @@ struct System: Encodable {
 
     static func current(debug: Bool) -> System {
         let info = Bundle.main.infoDictionary
+        #if canImport(Darwin)
         var size = 0
         sysctlbyname("hw.machine", nil, &size, nil, 0)
         var machine = [CChar](repeating: 0, count: max(size, 1))
         sysctlbyname("hw.machine", &machine, &size, nil, 0)
+        let model = String(cString: machine)
+        #else
+        let model = ""
+        #endif
         #if os(iOS)
         let os = UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"
         #elseif os(macOS)
         let os = "macOS"
         #elseif os(tvOS)
         let os = "tvOS"
+        #elseif os(Linux)
+        let os = "Linux"
         #else
         let os = "watchOS"
         #endif
@@ -65,7 +75,7 @@ struct System: Encodable {
             appVersion: info?["CFBundleShortVersionString"] as? String ?? "",
             os: os,
             osVersion: "\(v.majorVersion).\(v.minorVersion)",
-            model: String(cString: machine),
+            model: model,
             locale: Locale.preferredLanguages.first ?? "",
             debug: debug
         )
@@ -73,11 +83,15 @@ struct System: Encodable {
 }
 
 private struct Event: Encodable {
+    /// Not sent: tells the events of one batch apart from the rest of the queue.
+    let id: Int
     let type: String
     let name: String
     let screen: String?
     let props: [String: Value]?
     let ts: Int64
+
+    enum CodingKeys: String, CodingKey { case type, name, screen, props, ts }
 }
 
 private enum Value: Encodable {
@@ -87,7 +101,10 @@ private enum Value: Encodable {
         switch any {
         case let b as Bool: self = .bool(b)
         case let s as String: self = .string(String(s.prefix(500)))
-        case let n as NSNumber: self = .number(n.doubleValue)
+        case let i as Int: self = .number(Double(i))
+        case let d as Double where d.isFinite: self = .number(d)
+        case let f as Float where f.isFinite: self = .number(Double(f))
+        case let n as NSNumber where n.doubleValue.isFinite: self = .number(n.doubleValue)
         default: return nil
         }
     }
@@ -116,18 +133,12 @@ private final class Client {
     private var current = "/"
     private var sending = false
     private var timer: DispatchSourceTimer?
+    private var failures = 0
+    private var retryAt = DispatchTime.now()
+    private var lastID = 0
+    private var run = 0
 
-    func configure(url: URL, appKey: String, system: System) {
-        queue.async {
-            self.url = url
-            self.appKey = appKey
-            self.system = system
-            let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.schedule(deadline: .now() + 10, repeating: 10)
-            timer.setEventHandler { self.send() }
-            timer.resume()
-            self.timer = timer
-        }
+    init() {
         #if canImport(UIKit) && !os(watchOS)
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in
             Footfall.flush()
@@ -135,31 +146,56 @@ private final class Client {
         #endif
     }
 
+    func configure(url: URL, appKey: String, system: System) {
+        queue.async {
+            self.reset()
+            self.url = url
+            self.appKey = appKey
+            self.system = system
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.schedule(deadline: .now() + 10, repeating: 10)
+            timer.setEventHandler {
+                if self.failures == 0 || DispatchTime.now() >= self.retryAt { self.send() }
+            }
+            timer.resume()
+            self.timer = timer
+        }
+    }
+
     func screen(_ name: String) {
         guard !name.isEmpty else { return }
         queue.async {
             self.current = "/" + name.drop(while: { $0 == "/" })
-            self.push(Event(type: "screen", name: self.current, screen: nil, props: nil, ts: Self.now()))
+            self.push(Event(id: self.nextID(), type: "screen", name: self.current, screen: nil, props: nil, ts: Self.now()))
         }
     }
 
     func event(_ name: String, props: [String: Any]) {
         guard !name.isEmpty else { return }
-        let clean = Dictionary(uniqueKeysWithValues: props.prefix(30).compactMap { key, value in Value(value).map { (key, $0) } })
+        let clean = Dictionary(uniqueKeysWithValues: props.lazy.compactMap { key, value in Value(value).map { (key, $0) } }.prefix(30))
         queue.async {
-            self.push(Event(type: "event", name: name, screen: self.current, props: clean, ts: Self.now()))
+            self.push(Event(id: self.nextID(), type: "event", name: name, screen: self.current, props: clean, ts: Self.now()))
         }
     }
 
     func flush() { queue.async { self.send() } }
 
-    func stop() {
-        queue.async {
-            self.timer?.cancel()
-            self.timer = nil
-            self.url = nil
-            self.events.removeAll()
-        }
+    func stop() { queue.async { self.reset() } }
+
+    private func reset() {
+        timer?.cancel()
+        timer = nil
+        url = nil
+        events.removeAll()
+        current = "/"
+        failures = 0
+        sending = false
+        run += 1
+    }
+
+    private func nextID() -> Int {
+        lastID += 1
+        return lastID
     }
 
     private static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
@@ -168,10 +204,11 @@ private final class Client {
         guard url != nil else { return }
         events.append(event)
         if events.count > 500 { events.removeFirst(events.count - 500) }
-        if events.count >= 25 { send() }
+        if events.count >= 25 && failures == 0 { send() }
     }
 
-    /// 429, 5xx and network errors keep the batch for the next tick; any other reply removes it.
+    /// Sends the queue batch by batch. 429, 5xx and network errors keep the batch and wait 10 seconds, then twice as
+    /// long after each further failure, up to 5 minutes; any other reply removes it.
     private func send() {
         guard !sending, let url = url, let system = system, !events.isEmpty else { return }
         let batch = Array(events.prefix(25))
@@ -185,15 +222,27 @@ private final class Client {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(appKey, forHTTPHeaderField: "App-Key")
         request.httpBody = body
+        request.timeoutInterval = 10
         sending = true
+        let run = self.run
         URLSession.shared.dataTask(with: request) { _, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             self.queue.async {
+                // Stopped or started again while this batch was out: the queue is another run's now.
+                guard run == self.run else { return }
                 self.sending = false
-                if error == nil && status != 0 && status != 429 && status < 500 {
-                    self.events.removeFirst(min(batch.count, self.events.count))
-                    if self.events.count >= 25 { self.send() }
+                if error != nil || status == 0 || status == 429 || status >= 500 {
+                    // A second early, so the timer's own drift does not cost another ten.
+                    let wait = self.failures < 5 ? 10 << self.failures : 300
+                    self.failures += 1
+                    self.retryAt = .now() + .seconds(wait - 1)
+                    return
                 }
+                self.failures = 0
+                // The cap may have trimmed the queue while this batch was out: remove exactly what was sent.
+                let last = batch[batch.count - 1].id
+                self.events.removeAll { $0.id <= last }
+                self.send()
             }
         }.resume()
     }

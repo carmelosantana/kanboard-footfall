@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- App SDKs for Swift, Kotlin and Dart: after a `429`, a `5xx` or a network error they wait for the timer and back off,
+  like the JavaScript one, instead of trying again on every event. Starting again begins with an empty queue. Props
+  that cannot be sent no longer use up the 30 kept.
+- Swift: a prop that is not a finite number no longer drops its whole batch, `flush()` sends everything queued, and
+  events are no longer lost when the queue is full while a batch is on its way.
+- Kotlin: Java no longer resends a batch by itself when the connection drops, which could count it twice. Dart:
+  requests time out, and the language is read correctly on Linux.
+
 ## 1.2.0 — 2026-12-23
 
 - Footfall now requires Harbor 2.10.0 or later. The trend chart, badges, sparklines, share bars and page layout come
