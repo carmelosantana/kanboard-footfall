@@ -78,7 +78,7 @@ an unknown site id belong to no project, so they are not counted: if nothing is 
 
 Call `footfall('signup', { plan: 'pro' })` from your own script, or add `data-footfall-event="signup"` (with
 `data-footfall-event-plan="pro"`) to a link or button. Names are up to 64 characters; an event keeps up to 30
-properties, strings cut at 500 characters. A `revenue` property (and `currency`) shows up as revenue.
+properties, strings cut at 500 characters. A `revenue` property, up to 1,000,000,000, with a three-letter `currency` shows up as revenue.
 
 To leave your own visits out, run `localStorage.footfallIgnore = '1'` in the browser console on your site.
 
@@ -136,7 +136,8 @@ count that visit. Elements that no longer exist are listed as gone.
 ## Session replay
 
 With **Session replay** on, a site can record visits — but only once your own consent banner calls
-`footfall.replay.start()` after the visitor agrees. `footfall.replay.stop()` ends the recording and deletes it.
+`footfall.replay.start()` after the visitor agrees. `footfall.replay.stop()` ends the recording and deletes it, also
+when the start is still on its way.
 Recording uses [rrweb](https://github.com/rrweb-io/rrweb) 2.4.1 (MIT), shipped with the plugin under
 `Assets/vendor/rrweb` and loaded only on consent.
 
@@ -149,7 +150,8 @@ Recording uses [rrweb](https://github.com/rrweb-io/rrweb) 2.4.1 (MIT), shipped w
 - Only project managers can watch. The player runs in a sandboxed frame under a strict Content Security Policy:
   no scripts from the recording run and nothing can be fetched. Who watched what is logged on the replay card.
 - Recordings are deleted after 30 days. An administrator can turn replay off everywhere by setting
-  `footfall_replay_off` to `1` in Kanboard's settings table or defining `FOOTFALL_REPLAY_OFF` in `config.php`.
+  `footfall_replay_off` to `1` in Kanboard's settings table or defining `FOOTFALL_REPLAY_OFF` in `config.php`. While
+  replay is off, there or for the site, existing recordings cannot be watched either.
 
 Whether you need consent, a notice or a data protection assessment for recording is your call; Footfall only
 records after `start()`.
@@ -207,7 +209,7 @@ request really comes through that proxy.
 The public id in the tag is visible in your page source, and nothing proves a hit came from a real browser:
 someone can send made-up hits for your site. Footfall bounds the damage, not the truth: 600 stored hits per
 site per minute and 60 per visitor per minute (counted without a lock, so a burst can overshoot slightly),
-request bodies up to 8 KB (16 KB on the Umami endpoints, 25 hits per batch), and anything from another domain
+request bodies up to 8 KB (16 KB on the Umami endpoints; 100 items per Umami batch, 25 per app batch), and anything from another domain
 dropped. Apps are limited by when their events arrive, not by the time they claim: 60 a minute per device, 300 per
 address and 600 per site. Page-leave beacons and Umami performance reports are limited to 60 a minute per address and
 600 per site. PHP and your proxy bound the request before Footfall sees it (`post_max_size`, a proxy body limit). It suits personal and small-business sites; a

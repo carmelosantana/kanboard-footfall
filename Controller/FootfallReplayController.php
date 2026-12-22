@@ -69,6 +69,9 @@ final class FootfallReplayController extends BaseController
     {
         $project = $this->getProject();
         $site = $this->footfallSites->find((int) $project['id'], $this->request->getIntegerParam('site_id')) ?? throw new AccessForbiddenException();
+        if ((int) $site['replay'] !== 1 || $this->footfallReplay->serverOff()) {
+            throw new AccessForbiddenException();
+        }
         $recording = $this->footfallReplay->find((int) $site['id'], $this->request->getIntegerParam('id')) ?? throw new AccessForbiddenException();
         return [$project, $site, $recording];
     }

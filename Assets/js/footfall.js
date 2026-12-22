@@ -207,6 +207,7 @@
         let rage = 0;
         let burst = [];
         let starting = null;
+        let round = 0; // stop() ends the round, so a start reply that comes later is taken back
         let sending = Promise.resolve();
 
         function remember(value) {
@@ -299,7 +300,15 @@
             if (resume) {
                 ask.t = resume;
             }
-            starting = env.request('/api/replay/start', ask).then(async (reply) => {
+            const mine = round;
+            const request = env.request('/api/replay/start', ask).then(async (reply) => {
+                const t = reply?.body?.t;
+                if (mine !== round) {
+                    if (typeof t === 'string') {
+                        await env.request('/api/replay/stop', { t }, true);
+                    }
+                    return false;
+                }
                 if ((reply?.status !== 200 && reply?.status !== 201) || typeof reply.body?.t !== 'string') {
                     starting = null;
                     if (reply?.status === 204 || reply?.status === 403) {
@@ -311,6 +320,9 @@
                 seq = Number.isInteger(reply.body.q) ? reply.body.q : 0;
                 remember(token);
                 const record = await env.load();
+                if (mine !== round) {
+                    return false;
+                }
                 if (typeof record !== 'function' || token !== reply.body.t) {
                     halt();
                     return false;
@@ -319,18 +331,23 @@
                 timer = env.every(() => flush(), 5000);
                 return true;
             }).catch(() => {
-                starting = null;
+                if (mine === round) {
+                    starting = null;
+                }
                 return false;
             });
-            return starting;
+            starting = request;
+            return request;
         }
 
         async function stop() {
             const current = token || saved();
+            const pending = starting !== null;
+            round++;
             halt();
             remember(null);
             if (!current) {
-                return false;
+                return pending;
             }
             try {
                 await env.request('/api/replay/stop', { t: current }, true);

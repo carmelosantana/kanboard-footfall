@@ -110,16 +110,19 @@ final class Heat extends Base
     {
         $params = [$siteId, $firstDay, $lastDay];
         $pages = [];
-        foreach ($this->query('SELECT path, SUM(views) AS n FROM footfall_heat_scroll WHERE site_id = ? AND day >= ? AND day <= ? GROUP BY path HAVING SUM(people) >= '.self::K, $params) as $r) {
+        foreach ($this->query('SELECT path, SUM(views) AS n FROM footfall_heat_scroll WHERE site_id = ? AND day >= ? AND day <= ? GROUP BY path HAVING SUM(people) >= '.self::K.'
+            ORDER BY SUM(views) DESC, path LIMIT '.max(1, $limit), $params) as $r) {
             $pages[$r['path']] = ['path' => $r['path'], 'clicks' => 0, 'views' => (int) $r['n']];
         }
-        foreach ($this->query('SELECT path, SUM(clicks) AS n FROM footfall_heat_el WHERE site_id = ? AND day >= ? AND day <= ? GROUP BY path', $params) as $r) {
-            if (isset($pages[$r['path']])) {
-                $pages[$r['path']]['clicks'] = (int) $r['n'];
-            }
+        if ($pages === []) {
+            return [];
+        }
+        foreach ($this->query('SELECT path, SUM(clicks) AS n FROM footfall_heat_el WHERE site_id = ? AND day >= ? AND day <= ? AND path IN ('
+            .implode(', ', array_fill(0, count($pages), '?')).') GROUP BY path', [...$params, ...array_map('strval', array_keys($pages))]) as $r) {
+            $pages[$r['path']]['clicks'] = (int) $r['n'];
         }
         usort($pages, static fn (array $a, array $b): int => [$b['views'], $b['clicks'], $a['path']] <=> [$a['views'], $a['clicks'], $b['path']]);
-        return array_slice($pages, 0, $limit);
+        return $pages;
     }
 
     /** @return list<float> the share of views (percent) that reached each tenth of the page, 0 to 10; [] with fewer than K people */

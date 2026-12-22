@@ -43,6 +43,25 @@ final class ReplayPlayerTest extends FootfallTestCase
         }
     }
 
+    public function testTurningReplayOffAlsoStopsPlayback(): void
+    {
+        $this->sites->updateOptions($this->projectId, $this->siteId, ['replay' => false]);
+        foreach (['watch', 'player'] as $action) {
+            try {
+                $this->call($action);
+                $this->fail($action.' opened with the site switch off');
+            } catch (AccessForbiddenException) {
+            }
+        }
+        $this->sites->updateOptions($this->projectId, $this->siteId, ['replay' => true]);
+        $this->assertTrue($this->container['configModel']->save(['footfall_replay_off' => '1']));
+        $this->container['memoryCache']->flush();
+        $page = $this->container['footfallDashboard']->build($this->sites->byId($this->siteId), ['view' => 'experience'], time());
+        $this->assertArrayNotHasKey('replays', $page);
+        $this->expectException(AccessForbiddenException::class);
+        $this->call('player');
+    }
+
     public function testThePlayerIsASandboxedDocumentThatLogsTheView(): void
     {
         [$html, $headers] = $this->call('player');

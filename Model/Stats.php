@@ -64,7 +64,8 @@ final class Stats extends Base
         $key = ['site_id' => $siteId, 'day' => $day];
         $props = [];
         foreach ($report->rawProps($siteId, 'day = ?', [$day]) as $row) {
-            $label = mb_strcut($row['name'].Report::PROP_SEP.$row['pkey'].Report::PROP_SEP.$row['pvalue'], 0, Limits::PATH_MAX, 'UTF-8');
+            // MariaDB ignores trailing spaces in the key, so labels that differ only there are one label.
+            $label = rtrim(mb_strcut($row['name'].Report::PROP_SEP.$row['pkey'].Report::PROP_SEP.$row['pvalue'], 0, Limits::PATH_MAX, 'UTF-8'), ' ');
             $props[$label] = ($props[$label] ?? 0) + (int) $row['n'];
         }
         arsort($props);
@@ -77,8 +78,10 @@ final class Stats extends Base
                 $this->insertDaily($key + ['dim' => 'goal', 'label' => (string) $goal['id'], 'views' => $conversions] + self::EMPTY_TOTAL);
             }
         }
-        foreach ($report->rawRevenue($siteId, 'day = ?', [$day]) as $currency => $cents) {
-            $this->insertDaily($key + ['dim' => 'revenue', 'label' => $currency, 'value' => $cents] + self::EMPTY_TOTAL);
+        $revenue = $report->rawRevenue($siteId, 'day = ?', [$day]);
+        arsort($revenue);
+        foreach (array_slice($revenue, 0, Limits::TOP_LABELS, true) as $currency => $cents) {
+            $this->insertDaily($key + ['dim' => 'revenue', 'label' => $currency, 'value' => (int) max(-9e17, min(9e17, $cents))] + self::EMPTY_TOTAL);
         }
         foreach (array_keys(Report::VITALS) as $metric) {
             $vital = $report->rawVital($siteId, $metric, $day, $day, null);
@@ -128,7 +131,7 @@ final class Stats extends Base
         $this->footfallHeat->prune(self::day($now - Limits::RAW_DAYS * self::DAY), $siteIds);
         $this->footfallReplay->prune($now);
 
-        $rolled = $pruned = 0;
+        $rolled = $pruned = $failed = 0;
         // Days before the day containing the grace cutoff ended by that cutoff.
         $cutoffs = [
             self::day($now - Limits::ROLLUP_GRACE),
@@ -141,24 +144,30 @@ final class Stats extends Base
                 $batch = $this->maintenanceBatch($cutoff, $pruning, $day, $siteId);
                 foreach ($batch as $row) {
                     if (time() >= $deadline) {
-                        return $this->maintenanceResult('more', $rolled, $pruned);
+                        return $this->maintenanceResult('more', $rolled, $pruned, $failed);
                     }
                     $siteId = (int) $row['site_id'];
                     $day = (int) $row['day'];
-                    if ($pruning) {
-                        $pruned += (int) $this->pruneDay($siteId, $day);
-                    } elseif (!$this->isRolled($siteId, $day)) {
-                        $rolled += (int) $this->rollupDay($siteId, $day);
+                    try {
+                        if ($pruning) {
+                            $pruned += (int) $this->pruneDay($siteId, $day);
+                        } elseif (!$this->isRolled($siteId, $day)) {
+                            $rolled += (int) $this->rollupDay($siteId, $day);
+                        }
+                    } catch (Throwable $error) {
+                        // One day that cannot be written must not hold up every other site. It is tried again next run.
+                        $failed++;
+                        $this->logger->error('Footfall: site '.$siteId.', day '.$day.': '.$error->getMessage());
                     }
                 }
                 $full = count($batch) === self::MAINTENANCE_BATCH;
                 if ($full && time() >= $deadline) {
-                    return $this->maintenanceResult('more', $rolled, $pruned);
+                    return $this->maintenanceResult('more', $rolled, $pruned, $failed);
                 }
             } while ($full);
         }
 
-        return $this->maintenanceResult('done', $rolled, $pruned);
+        return $this->maintenanceResult('done', $rolled, $pruned, $failed);
     }
 
     private function maintenanceBatch(int $cutoff, bool $pruning, int $day, int $siteId): array
@@ -506,8 +515,9 @@ final class Stats extends Base
         return self::floorTime($now, self::HOUR) - 23 * self::HOUR;
     }
 
-    private function maintenanceResult(string $status, int $rolled, int $pruned): array
+    private function maintenanceResult(string $status, int $rolled, int $pruned, int $failed): array
     {
-        return ['status' => $status, 'summary' => sprintf('Rolled %d site-days and pruned %d site-days.', $rolled, $pruned)];
+        $summary = sprintf('Rolled %d site-days and pruned %d site-days.', $rolled, $pruned);
+        return ['status' => $status, 'summary' => $failed === 0 ? $summary : $summary.($failed === 1 ? ' 1 day could not be totalled.' : ' '.$failed.' days could not be totalled.')];
     }
 }

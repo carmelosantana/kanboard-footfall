@@ -311,6 +311,73 @@ final class IngestTest extends FootfallTestCase
         $this->assertSame(2, $this->drops('exclude', $this->siteId));
     }
 
+    public function testHostileEventPropertiesNeitherStopTheRollupNorBreakThePages(): void
+    {
+        $other = $this->sites->create($this->projectId, 'Other', 'other.example', self::NOW);
+        $long = str_repeat('v', 240);
+        $hostile = [
+            ['revenue' => 1, 'currency' => 'aaaaaaa€'],
+            ['revenue' => 9e16, 'currency' => 'AAAAAAAA1'],
+            ['revenue' => 9e16, 'currency' => 'AAAAAAAA2'],
+            ['revenue' => 1e308, 'currency' => 'USD'],
+            ['revenue' => 1e308, 'currency' => 'USD'],
+            ['revenue' => 999999999, 'currency' => 'USD'],
+            ['revenue' => 1, 'currency' => '123'],
+            ['plan' => $long.'  '.str_repeat('x', 20)],
+            ['plan' => $long.'      '.str_repeat('y', 20)],
+        ];
+        foreach ([self::NOW, self::NOW + 86400] as $now) {
+            foreach ($hostile as $props) {
+                $this->assertSame('stored', $this->record(['n' => 'x', 'd' => $props], [], self::IP, $now));
+            }
+        }
+        $this->assertSame('stored', $this->ingest->record(json_encode(['s' => $this->sites->byId($other)['public_id'], 'h' => 'other.example', 'p' => '/']),
+            ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW));
+
+        $site = $this->sites->byId($this->siteId);
+        $build = fn (int $now) => array_map(fn (string $view): array => $this->container['footfallDashboard']->build($site, ['view' => $view, 'range' => '7d'], $now), ['brief', 'outcomes']);
+        $this->assertSame(['', 'USD'], array_keys($build(self::NOW + 86400)[0]['revenue']));
+
+        $stats = $this->container['footfallStats'];
+        $later = self::NOW + 3 * 86400;
+        $this->assertSame('done', $stats->maintain($later, time() + 60)['status']);
+        foreach ([[$this->siteId, 20261212], [$this->siteId, 20261213], [$other, 20261212]] as [$id, $day]) {
+            $this->assertTrue($stats->isRolled($id, $day), "$id $day");
+        }
+        $this->assertEqualsWithDelta(1999999998.0, $build($later)[0]['revenue']['USD'], 0.01);
+        $stats->maintain(self::NOW + 40 * 86400, time() + 60);
+        $this->assertSame([], $this->events(), 'Raw hits still age out.');
+    }
+
+    public function testStoredTotalsTooLargeToAddUpStillRead(): void
+    {
+        foreach ([20261210, 20261211] as $day) {
+            foreach ([['total', '', 0], ['revenue', 'USD', PHP_INT_MAX - 5]] as [$dim, $label, $value]) {
+                $this->assertTrue($this->container['db']->table('footfall_daily')->insert(['site_id' => $this->siteId, 'day' => $day, 'dim' => $dim, 'label' => $label,
+                    'views' => 0, 'visitors' => 0, 'visits' => 0, 'bounces' => 0, 'seconds' => 0, 'value' => $value]));
+            }
+        }
+        $page = $this->container['footfallDashboard']->build($this->sites->byId($this->siteId), ['view' => 'brief', 'range' => '7d'], self::NOW);
+        $this->assertGreaterThan(1e17, $page['revenue']['USD']);
+    }
+
+    public function testOneFailingDayDoesNotStopHousekeepingForTheOthers(): void
+    {
+        if (DB_DRIVER !== 'sqlite') {
+            $this->markTestSkipped('The failure is staged with a SQLite trigger.');
+        }
+        $other = $this->sites->create($this->projectId, 'Other', 'other.example', self::NOW);
+        $this->assertSame('stored', $this->record());
+        $this->assertSame('stored', $this->ingest->record(json_encode(['s' => $this->sites->byId($other)['public_id'], 'h' => 'other.example', 'p' => '/']),
+            ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW));
+        $this->container['db']->getConnection()->exec('CREATE TRIGGER refuse BEFORE INSERT ON footfall_daily WHEN NEW.site_id = '.$this->siteId." BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        $result = $this->container['footfallStats']->maintain(self::NOW + 40 * 86400, time() + 60);
+        $this->assertSame('done', $result['status']);
+        $this->assertStringContainsString('1 day could not be totalled', $result['summary']);
+        $this->assertTrue($this->container['footfallStats']->isRolled($other, 20261212));
+        $this->assertSame([$this->siteId], array_map('intval', array_column($this->events(), 'site_id')), 'The other site is pruned; the failed day waits for a later run.');
+    }
+
     private function body(array $fields = []): string
     {
         return json_encode($fields + ['s' => $this->publicId, 'h' => 'example.com', 'p' => '/pricing'], JSON_THROW_ON_ERROR);

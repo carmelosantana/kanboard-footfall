@@ -726,28 +726,30 @@ final class Report extends Base
             ORDER BY COUNT(*) DESC LIMIT 2000", [$siteId, Normalize::PROP_NUMBER, ...$params])->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    /** @return array<string, float> revenue by currency */
+    /** @return array<string, float> revenue by currency, for the ten currencies with the largest amounts */
     public function revenue(Query $q): array
     {
         $sums = [];
         [$rolled, $raw] = $this->split($q);
         if ($rolled !== []) {
-            $rows = $this->query("SELECT label, SUM(value) AS cents FROM footfall_daily WHERE site_id = ? AND dim = 'revenue'
+            $rows = $this->query("SELECT label, SUM(value * 1.0) AS cents FROM footfall_daily WHERE site_id = ? AND dim = 'revenue'
                 AND day IN (".$this->in($rolled).') GROUP BY label', [$q->siteId, ...$rolled]);
             foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                $sums[$row['label']] = ($sums[$row['label']] ?? 0) + (int) $row['cents'];
+                $sums[$row['label']] = ($sums[$row['label']] ?? 0.0) + (float) $row['cents'];
             }
         }
         if ($raw !== null) {
             foreach ($this->rawRevenue($q->siteId, $raw[0], $raw[1]) as $currency => $cents) {
-                $sums[$currency] = ($sums[$currency] ?? 0) + $cents;
+                $sums[$currency] = ($sums[$currency] ?? 0.0) + $cents;
             }
         }
+        arsort($sums);
+        $sums = array_slice($sums, 0, 10, true);
         ksort($sums);
-        return array_map(static fn (int $cents): float => $cents / 100, $sums);
+        return array_map(static fn (float $cents): float => $cents / 100, $sums);
     }
 
-    /** @return array<string, int> revenue in hundredths by currency */
+    /** @return array<string, float> revenue in whole hundredths by three-letter currency, or '' when none was given */
     public function rawRevenue(int $siteId, string $where, array $params): array
     {
         $where = $this->qualify($where);
@@ -758,8 +760,9 @@ final class Report extends Base
             [$siteId, Normalize::PROP_NUMBER, ...$params]);
         $out = [];
         foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $currency = strtoupper(substr((string) ($row['currency'] ?? ''), 0, 8));
-            $out[$currency] = ($out[$currency] ?? 0) + (int) round(100 * (float) $row['total']);
+            $currency = strtoupper((string) ($row['currency'] ?? ''));
+            $currency = preg_match('/\A[A-Z]{3}\z/', $currency) === 1 ? $currency : '';
+            $out[$currency] = ($out[$currency] ?? 0.0) + round(100 * (float) $row['total']);
         }
         return $out;
     }

@@ -14,6 +14,8 @@ final class Normalize
     public const PROP_DATE = 4;
     public const PROP_ARRAY = 5;
 
+    /** The largest amount one event may report; larger ones are left out. */
+    public const REVENUE_MAX = 1_000_000_000;
     public const PROPS_MAX = 30;
     public const PROP_VALUE_MAX = 500;
     public const PROP_KEY_MAX = 64;
@@ -211,7 +213,7 @@ final class Normalize
             }
             $pair = match (true) {
                 is_bool($value) => [$key, self::PROP_BOOLEAN, $value ? 'true' : 'false', null],
-                is_int($value), is_float($value) => is_finite((float) $value)
+                is_int($value), is_float($value) => is_finite((float) $value) && ($key !== 'revenue' || abs($value) <= self::REVENUE_MAX)
                     ? [$key, self::PROP_NUMBER, self::number((float) $value), round((float) $value, 4)]
                     : null,
                 is_string($value) => self::stringProp($key, $value),
@@ -257,7 +259,7 @@ final class Normalize
         foreach (preg_split('/\R/', $text) ?: [] as $line) {
             $line = trim($line);
             if ($line !== '' && str_starts_with($line, '/')) {
-                $rules[] = substr($line, 0, Limits::PATH_MAX);
+                $rules[] = mb_strcut($line, 0, Limits::PATH_MAX, 'UTF-8');
             } elseif (preg_match('/\A[A-Za-z]{2}\z/', $line) === 1) {
                 $rules[] = strtoupper($line);
             }

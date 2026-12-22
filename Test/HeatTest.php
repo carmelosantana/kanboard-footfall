@@ -241,6 +241,22 @@ final class HeatTest extends FootfallTestCase
         $this->assertTrue($this->sites->updateOptions($this->projectId, $this->siteId, ['heatmaps' => $on]));
     }
 
+    public function testThePageListIsBoundedInTheDatabase(): void
+    {
+        $db = $this->container['db'];
+        for ($i = 0; $i < 30; $i++) {
+            $db->table('footfall_heat_scroll')->insert(['site_id' => $this->siteId, 'day' => self::DAY, 'hkey' => sprintf('%016d', $i), 'path' => '/p'.$i, 'device' => 'desktop', 'band' => 5, 'views' => 10 + $i, 'people' => 5]);
+            $db->table('footfall_heat_el')->insert(['site_id' => $this->siteId, 'day' => self::DAY, 'hkey' => sprintf('%016d', $i), 'path' => '/p'.$i, 'device' => 'desktop', 'selector' => 'a', 'label' => 'A', 'clicks' => 3, 'rage' => 0, 'people' => 3]);
+        }
+        $log = Support\QueryLog::record($db->getConnection(), function () use (&$pages): void {
+            $pages = $this->container['footfallHeat']->pages($this->siteId, self::DAY, self::DAY, 20);
+        });
+        $this->assertCount(20, $pages);
+        $this->assertSame(['path' => '/p29', 'clicks' => 3, 'views' => 39], $pages[0]);
+        $this->assertStringContainsString('LIMIT 20', $log[0][0]);
+        $this->assertStringContainsString('path IN (', $log[1][0]);
+    }
+
     private function hit(array $fields, string $ip = self::IP, string $ua = self::UA): string
     {
         return $this->container['footfallIngest']->record(json_encode($fields + ['s' => $this->publicId, 'h' => 'example.com', 'p' => '/']), ['HTTP_USER_AGENT' => $ua], $ip, self::NOW);

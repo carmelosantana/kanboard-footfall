@@ -124,6 +124,48 @@ test('outside the sample nothing loads, and stop deletes what was recorded', asy
     assert.equal(c.requests.filter((r) => r.path === '/api/replay').length, 0, 'Nothing is sent after stop.');
 });
 
+test('stop before the start reply arrives keeps the visit unrecorded', async () => {
+    const replies = [];
+    let loads = 0;
+    const c = client({ replies: { '/api/replay/start': () => new Promise((resolve) => replies.push(resolve)) } });
+    const load = c.env.load;
+    c.env.load = () => { loads++; return load(); };
+    const first = c.replay.start();
+    assert.equal(await c.replay.stop(), true, 'There was a start to take back.');
+    replies[0]({ status: 201, body: { t: 'e'.repeat(32), q: 0 } });
+    assert.equal(await first, false);
+    assert.equal(loads, 0);
+    assert.equal(c.store.has('footfallReplay'), false);
+    assert.deepEqual(c.requests.filter((r) => r.path === '/api/replay/stop').map((r) => r.body.t), ['e'.repeat(32)]);
+
+    // Agreeing again while the first reply is still out records only the second one.
+    const c2 = client({ replies: { '/api/replay/start': () => new Promise((resolve) => replies.push(resolve)) } });
+    const a = c2.replay.start();
+    await c2.replay.stop();
+    const b = c2.replay.start();
+    replies[2]({ status: 201, body: { t: 'b'.repeat(32), q: 0 } });
+    assert.equal(await b, true);
+    replies[1]({ status: 201, body: { t: 'a'.repeat(32), q: 0 } });
+    assert.equal(await a, false);
+    assert.equal(c2.store.get('footfallReplay'), 'b'.repeat(32));
+    assert.equal(c2.stopped(), 0);
+    assert.deepEqual(c2.requests.filter((r) => r.path === '/api/replay/stop').map((r) => r.body.t), ['a'.repeat(32)]);
+});
+
+test('stop while the recorder is loading never attaches it', async () => {
+    let attach = 0;
+    let loaded;
+    const c = client({ replies: { '/api/replay/start': { status: 201, body: { t: 'f'.repeat(32), q: 0 } } } });
+    c.env.load = () => new Promise((resolve) => { loaded = resolve; });
+    const started = c.replay.start();
+    await new Promise((resolve) => setTimeout(resolve));
+    assert.equal(await c.replay.stop(), true);
+    loaded(() => { attach++; return () => {}; });
+    assert.equal(await started, false);
+    assert.equal(attach, 0);
+    assert.equal(c.requests.filter((r) => r.path === '/api/replay/stop').length, 1);
+});
+
 test('a refused chunk ends the recording', async () => {
     const c = client({ replies: { '/api/replay/start': { status: 201, body: { t: 'd'.repeat(32), q: 0 } }, '/api/replay': { status: 410 } } });
     await c.replay.start();

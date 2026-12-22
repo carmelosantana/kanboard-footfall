@@ -121,8 +121,8 @@ final class Dashboard extends Base
                 if ((int) ($site['heatmaps'] ?? 0) === 1) {
                     $page['heat'] = $this->heat($siteId, $q, $state);
                 }
-                if ((int) ($site['replay'] ?? 0) === 1) {
-                    $replay = $this->footfallReplay;
+                $replay = $this->footfallReplay;
+                if ((int) ($site['replay'] ?? 0) === 1 && !$replay->serverOff()) {
                     $page['replays'] = ['total' => $replay->total($siteId), 'list' => $replay->recent($siteId, 25), 'views' => $replay->views($siteId, 8)];
                 }
                 break;
