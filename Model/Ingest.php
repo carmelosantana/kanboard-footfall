@@ -29,6 +29,10 @@ class Ingest extends Base
             return 'site';
         }
 
+        if (property_exists($hit, 'x')) {
+            return $this->beacon($site, $hit, $server, $ip, $now);
+        }
+
         $utm = array_fill_keys(Normalize::UTM_KEYS, '');
         if (isset($hit->u)) {
             foreach (Normalize::UTM_KEYS as $key) {
@@ -155,19 +159,68 @@ class Ingest extends Base
         if ($visit === null) {
             return 'body';
         }
-        $day = (int) gmdate('Ymd', $now);
-        $stored = 0;
+        return $this->insertVitals($siteId, $path, self::vitals($metrics), $now) > 0 ? 'stored' : 'body';
+    }
+
+    /**
+     * The tracker's page-leave beacon: web vitals, clicks and scroll depth for a page this visitor viewed in the
+     * last 30 minutes. It is not a page view and is not counted against the hit rate. Any malformed part refuses it.
+     */
+    private function beacon(array $site, stdClass $hit, array $server, string $ip, int $now): string
+    {
+        $siteId = (int) $site['id'];
+        $host = strtolower($hit->h);
+        if ((int) $site['enabled'] !== 1 || ($host !== $site['domain'] && $host !== 'www.'.$site['domain'])
+            || (array_key_exists('HTTP_ORIGIN', $server) && !$this->matchesOrigin($server['HTTP_ORIGIN'], $host))) {
+            return 'site';
+        }
+        $userAgent = $server['HTTP_USER_AGENT'] ?? '';
+        if (($server['HTTP_DNT'] ?? '') === '1' || ($server['HTTP_SEC_GPC'] ?? '') === '1' || !is_string($userAgent) || UserAgent::isBot($userAgent)) {
+            return 'dnt';
+        }
+        $path = str_starts_with($hit->p, '/') ? Normalize::path($hit->p) : '';
+        $vitals = property_exists($hit, 'v') ? ($hit->v instanceof stdClass ? self::vitals((array) $hit->v) : null) : [];
+        $clicks = property_exists($hit, 'c') ? Heat::clicks($hit->c) : [];
+        $band = $hit->y ?? null;
+        if ($hit->x !== 1 || $path === '' || $vitals === null || $clicks === null
+            || ($band !== null && (!is_int($band) || $band < 0 || $band > Heat::BANDS))) {
+            return 'body';
+        }
+        $heat = (int) ($site['heatmaps'] ?? 0) === 1 && ($clicks !== [] || $band !== null);
+        if ($vitals === [] && !$heat) {
+            return 'body';
+        }
+        [, $visit] = $this->visitorWindow($siteId, $this->visitor($siteId, $ip, $userAgent, $now), $now);
+        if ($visit === null) {
+            return 'body';
+        }
+        $this->insertVitals($siteId, $path, $vitals, $now);
+        if ($heat) {
+            $this->footfallHeat->add($siteId, (int) gmdate('Ymd', $now), $path, UserAgent::device($userAgent), $clicks, $band);
+        }
+        return 'stored';
+    }
+
+    /** @return array<string, float> the known metrics within range */
+    private static function vitals(array $metrics): array
+    {
+        $out = [];
         foreach (self::VITALS as $metric => $max) {
             $value = $metrics[$metric] ?? null;
             if ((is_int($value) || is_float($value)) && $value >= 0 && $value <= $max) {
-                $this->db->table('footfall_vitals')->insert([
-                    'site_id' => $siteId, 'ts' => $now, 'day' => $day, 'path' => $path,
-                    'metric' => $metric, 'value' => round((float) $value, 4),
-                ]);
-                $stored++;
+                $out[$metric] = round((float) $value, 4);
             }
         }
-        return $stored > 0 ? 'stored' : 'body';
+        return $out;
+    }
+
+    private function insertVitals(int $siteId, string $path, array $vitals, int $now): int
+    {
+        $day = (int) gmdate('Ymd', $now);
+        foreach ($vitals as $metric => $value) {
+            $this->db->table('footfall_vitals')->insert(['site_id' => $siteId, 'ts' => $now, 'day' => $day, 'path' => $path, 'metric' => $metric, 'value' => $value]);
+        }
+        return count($vitals);
     }
 
     public function visitor(int $siteId, string $ip, string $userAgent, int $now): string
@@ -244,6 +297,7 @@ class Ingest extends Base
             || (property_exists($hit, 'd') && !$hit->d instanceof stdClass)
             || (property_exists($hit, 'w') && !is_int($hit->w))
             || (property_exists($hit, 'k') && !is_int($hit->k) && !is_bool($hit->k))
+            || (property_exists($hit, 'x') && $hit->x !== 1)
         ) {
             return null;
         }
