@@ -117,10 +117,14 @@ final class Stats extends Base
     {
         $today = self::day($now);
         $this->db->table('footfall_salts')->lt('day', $today)->remove();
-        $this->db->table('footfall_drops')->lt('day', self::day($now - Limits::DROP_DAYS * self::DAY))->remove();
+        $siteIds = $this->db->table('footfall_sites')->findAllByColumn('id');
+        $dropCutoff = self::day($now - Limits::DROP_DAYS * self::DAY);
+        foreach ($siteIds as $siteId) {
+            $this->db->table('footfall_drops')->eq('site_id', (int) $siteId)->lt('day', $dropCutoff)->remove();
+        }
         $sites = $this->db->table('footfall_sites')->columns('id');
         $this->db->table('footfall_drops')->notInSubquery('site_id', $sites)->remove();
-        $this->footfallHeat->prune(self::day($now - Limits::RAW_DAYS * self::DAY));
+        $this->footfallHeat->prune(self::day($now - Limits::RAW_DAYS * self::DAY), $siteIds);
 
         $rolled = $pruned = 0;
         // Days before the day containing the grace cutoff ended by that cutoff.

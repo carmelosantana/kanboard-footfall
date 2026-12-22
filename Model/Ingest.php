@@ -6,6 +6,7 @@ use Kanboard\Core\Base;
 use PDO;
 use RuntimeException;
 use stdClass;
+use Throwable;
 
 /**
  * One pipeline for every sender. record() reads Footfall's own tracker; UmamiIngest and AppIngest build the same
@@ -27,9 +28,26 @@ class Ingest extends Base
      */
     public function batched(callable $work): mixed
     {
-        $this->memo = ['site' => [], 'visitor' => []];
+        $this->memo = ['site' => [], 'visitor' => [], 'salt' => [], 'country' => [], 'drops' => []];
+        $pdo = $this->db->getConnection();
+        $ownTx = !$pdo->inTransaction();
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
         try {
-            return $work();
+            $result = $work();
+            foreach ($this->memo['drops'] as [$siteId, $day, $reason, $count]) {
+                $this->writeDrop($siteId, $day, $reason, $count);
+            }
+            if ($ownTx) {
+                $pdo->commit();
+            }
+            return $result;
+        } catch (Throwable $error) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $error;
         } finally {
             $this->memo = null;
         }
@@ -127,6 +145,14 @@ class Ingest extends Base
         // An app event may carry its own time, already clamped to the last hour.
         $ts = isset($hit['ts']) ? (int) $hit['ts'] : $now;
 
+        if ($this->memo === null) {
+            $country = $this->footfallLookup->country($ip, $server);
+        } else {
+            $cf = is_string($server['HTTP_CF_IPCOUNTRY'] ?? null) ? $server['HTTP_CF_IPCOUNTRY'] : '';
+            $aws = is_string($server['HTTP_CLOUDFRONT_VIEWER_COUNTRY'] ?? null) ? $server['HTTP_CLOUDFRONT_VIEWER_COUNTRY'] : '';
+            $country = $this->memo['country'][$ip."\0".$cf."\0".$aws] ??= $this->footfallLookup->country($ip, $server);
+        }
+
         $source = Normalize::referrerHost((string) ($hit['referrer'] ?? ''), $domain);
         $utm = $hit['utm'] ?? array_fill_keys(Normalize::UTM_KEYS, '');
         $row = [
@@ -141,8 +167,7 @@ class Ingest extends Base
             'device' => $hit['device'] ?? UserAgent::device($userAgent),
             'browser' => $hit['browser'] ?? UserAgent::browser($userAgent),
             'os' => $hit['os'] ?? UserAgent::os($userAgent),
-            'country' => $this->memo === null ? $this->footfallLookup->country($ip, $server)
-                : ($this->memo['country'] ??= $this->footfallLookup->country($ip, $server)),
+            'country' => $country,
             'name' => $name,
             'screen' => (string) ($hit['screen'] ?? ''),
             'lang' => Normalize::language((string) ($hit['lang'] ?? '')),
@@ -182,8 +207,7 @@ class Ingest extends Base
             return 'site';
         }
         $visitor = $this->visitor($siteId, $ip, $userAgent, $now);
-        [, $visit] = $this->visitorWindow($siteId, $visitor, $now);
-        if ($visit === null) {
+        if (!$this->hasVisit($siteId, $visitor, $now)) {
             return 'body';
         }
         return $this->insertVitals($siteId, $path, self::vitals($metrics), $now) > 0 ? 'stored' : 'body';
@@ -217,13 +241,27 @@ class Ingest extends Base
         if ($vitals === [] && !$heat) {
             return 'body';
         }
-        [, $visit] = $this->visitorWindow($siteId, $this->visitor($siteId, $ip, $userAgent, $now), $now);
-        if ($visit === null) {
+        if (!$this->hasVisit($siteId, $this->visitor($siteId, $ip, $userAgent, $now), $now)) {
             return 'body';
         }
-        $this->insertVitals($siteId, $path, $vitals, $now);
-        if ($heat) {
-            $this->footfallHeat->add($siteId, (int) gmdate('Ymd', $now), $path, UserAgent::device($userAgent), $clicks, $band);
+        $pdo = $this->db->getConnection();
+        $ownTx = !$pdo->inTransaction();
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        try {
+            $this->insertVitals($siteId, $path, $vitals, $now);
+            if ($heat) {
+                $this->footfallHeat->add($siteId, (int) gmdate('Ymd', $now), $path, UserAgent::device($userAgent), $clicks, $band);
+            }
+            if ($ownTx) {
+                $pdo->commit();
+            }
+        } catch (Throwable $error) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $error;
         }
         return 'stored';
     }
@@ -243,63 +281,87 @@ class Ingest extends Base
 
     private function insertVitals(int $siteId, string $path, array $vitals, int $now): int
     {
-        $day = (int) gmdate('Ymd', $now);
-        foreach ($vitals as $metric => $value) {
-            $this->db->table('footfall_vitals')->insert(['site_id' => $siteId, 'ts' => $now, 'day' => $day, 'path' => $path, 'metric' => $metric, 'value' => $value]);
+        if ($vitals === []) {
+            return 0;
         }
+        $day = (int) gmdate('Ymd', $now);
+        $placeholders = implode(', ', array_fill(0, count($vitals), '(?, ?, ?, ?, ?, ?)'));
+        $params = [];
+        foreach ($vitals as $metric => $value) {
+            array_push($params, $siteId, $now, $day, $path, $metric, $value);
+        }
+        $this->db->getConnection()->prepare(
+            "INSERT INTO footfall_vitals (site_id, ts, day, path, metric, value) VALUES $placeholders"
+        )->execute($params);
         return count($vitals);
     }
 
     public function visitor(int $siteId, string $ip, string $userAgent, int $now): string
     {
         $day = (int) gmdate('Ymd', $now);
-        $salt = $this->memo['salt'][$day] ?? $this->db->table('footfall_salts')->eq('day', $day)->findOneColumn('salt');
-        if ($salt === false) {
-            $salt = bin2hex(random_bytes(32));
-            if ($this->db->table('footfall_salts')->insert(['day' => $day, 'salt' => $salt])) {
-                // Housekeeping may not be scheduled, so the first hit of a day ends the days before it.
-                $this->db->table('footfall_salts')->lt('day', $day)->remove();
-            } else {
-                // A concurrent insert may have set the salt for this day.
-                $salt = $this->db->table('footfall_salts')->eq('day', $day)->findOneColumn('salt');
-                if ($salt === false) {
-                    throw new RuntimeException('Footfall could not store the daily salt.');
-                }
-            }
-        }
-
+        $salt = $this->memo !== null && array_key_exists($day, $this->memo['salt'])
+            ? $this->memo['salt'][$day]
+            : $this->dailySalt($day);
         if ($this->memo !== null) {
             $this->memo['salt'][$day] = $salt;
         }
         return substr(hash('sha256', $salt.$siteId.$ip.$userAgent), 0, 32);
     }
 
+    private function dailySalt(int $day): string
+    {
+        $salt = $this->db->table('footfall_salts')->eq('day', $day)->findOneColumn('salt');
+        if ($salt !== false) {
+            return $salt;
+        }
+        $salt = bin2hex(random_bytes(32));
+        $pdo = $this->db->getConnection();
+        $sql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'INSERT IGNORE INTO footfall_salts (day, salt) VALUES (?, ?)'
+            : 'INSERT INTO footfall_salts (day, salt) VALUES (?, ?) ON CONFLICT (day) DO NOTHING';
+        $stmt = $pdo->prepare($sql);
+        if ($stmt->execute([$day, $salt]) && $stmt->rowCount() > 0) {
+            // Housekeeping may not be scheduled, so the first hit of a day ends the days before it.
+            $this->db->table('footfall_salts')->lt('day', $day)->remove();
+            return $salt;
+        }
+        // A concurrent insert may have set the salt for this day.
+        $salt = $this->db->table('footfall_salts')->eq('day', $day)->findOneColumn('salt');
+        if ($salt === false) {
+            throw new RuntimeException('Footfall could not store the daily salt.');
+        }
+        return $salt;
+    }
+
     /** Whether this visitor's hash had a hit in the last 30 minutes (for heat and vitals), without storing anything. */
     public function hasRecentVisit(int $siteId, string $ip, string $userAgent, int $now): bool
     {
-        return $this->visitorWindow($siteId, $this->visitor($siteId, $ip, $userAgent, $now), $now)[1] !== null;
+        return $this->hasVisit($siteId, $this->visitor($siteId, $ip, $userAgent, $now), $now);
     }
 
     public function drop(int $siteId, int $day, string $reason): string
     {
-        $update = $this->db->getConnection()->prepare(
-            'UPDATE footfall_drops SET hits = hits + 1 WHERE site_id = ? AND day = ? AND reason = ?'
-        );
-        $key = [$siteId, $day, $reason];
-        $update->execute($key);
-        if ($update->rowCount() === 0 && !$this->db->table('footfall_drops')->insert([
-            'site_id' => $siteId,
-            'day' => $day,
-            'reason' => $reason,
-            'hits' => 1,
-        ])) {
-            $update->execute($key);
-            if ($update->rowCount() === 0) {
-                throw new RuntimeException('Footfall could not store the drop tally.');
+        if ($this->memo !== null) {
+            $key = $siteId.':'.$day.':'.$reason;
+            if (!isset($this->memo['drops'][$key])) {
+                $this->memo['drops'][$key] = [$siteId, $day, $reason, 0];
             }
+            $this->memo['drops'][$key][3]++;
+            return $reason;
         }
-
+        $this->writeDrop($siteId, $day, $reason, 1);
         return $reason;
+    }
+
+    private function writeDrop(int $siteId, int $day, string $reason, int $count): void
+    {
+        $pdo = $this->db->getConnection();
+        $sql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'INSERT INTO footfall_drops (site_id, day, reason, hits) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE hits = hits + VALUES(hits)'
+            : 'INSERT INTO footfall_drops (site_id, day, reason, hits) VALUES (?, ?, ?, ?) ON CONFLICT (site_id, day, reason) DO UPDATE SET hits = footfall_drops.hits + excluded.hits';
+        if (!$pdo->prepare($sql)->execute([$siteId, $day, $reason, $count])) {
+            throw new RuntimeException('Footfall could not store the drop tally.');
+        }
     }
 
     private function decode(string $body): ?stdClass
@@ -359,17 +421,23 @@ class Ingest extends Base
 
     private function storeProps(int $eventId, int $siteId, int $day, array $props): void
     {
+        $placeholders = implode(', ', array_fill(0, count($props), '(?, ?, ?, ?, ?, ?, ?)'));
+        $params = [];
         foreach ($props as [$key, $type, $value, $number]) {
-            $this->db->table('footfall_props')->insert([
-                'event_id' => $eventId,
-                'site_id' => $siteId,
-                'day' => $day,
-                'pkey' => $key,
-                'ptype' => $type,
-                'pvalue' => $value,
-                'pnum' => $number,
-            ]);
+            array_push($params, $eventId, $siteId, $day, $key, $type, $value, $number);
         }
+        $this->db->getConnection()->prepare(
+            "INSERT INTO footfall_props (event_id, site_id, day, pkey, ptype, pvalue, pnum) VALUES $placeholders"
+        )->execute($params);
+    }
+
+    private function hasVisit(int $siteId, string $visitor, int $now): bool
+    {
+        $query = $this->db->getConnection()->prepare(
+            "SELECT 1 FROM footfall_events WHERE site_id = ? AND visitor = ? AND ts > ? AND ts <= ? AND visit <> '' LIMIT 1"
+        );
+        $query->execute([$siteId, $visitor, $now - self::VISIT_GAP, $now]);
+        return $query->fetchColumn() !== false;
     }
 
     /** At most 600 index entries are read, however busy the site is. */

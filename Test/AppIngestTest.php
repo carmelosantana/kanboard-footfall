@@ -77,6 +77,7 @@ final class AppIngestTest extends FootfallTestCase
         $this->assertSame([202, ['accepted' => 10, 'rejected' => 15]], $this->send(['events' => $events]), 'The 60 a minute limit counts within the batch.');
         $this->assertSame(429, $this->send(['events' => $events])[0], 'Nothing stored, all for rate: try later.');
         $this->assertSame(60, $this->container['db']->table('footfall_events')->count());
+        $this->assertSame(40, (int) $this->container['db']->table('footfall_drops')->eq('site_id', $this->appId)->eq('reason', 'rate')->findOneColumn('hits'));
     }
 
     /** @return array{int, mixed} */

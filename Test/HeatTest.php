@@ -127,9 +127,32 @@ final class HeatTest extends FootfallTestCase
         $this->heatmaps(true);
         $this->hit(['p' => '/']);
         $this->beacon(['c' => [['a', 'Go', 0, 0, 0]], 'y' => 5]);
+        $recentDay = (int) gmdate('Ymd', self::NOW + 30 * 86400);
+        $this->container['footfallHeat']->add($this->siteId, $recentDay, '/', 'desktop', [['a', 'Go', 0, 0, 0]], 5);
         $this->container['footfallStats']->maintain(self::NOW + 31 * 86400, time() + 60);
         $db = $this->container['db'];
-        $this->assertSame(0, $db->table('footfall_heat_el')->count() + $db->table('footfall_heat_grid')->count() + $db->table('footfall_heat_scroll')->count());
+        $this->assertSame(0, $db->table('footfall_heat_el')->eq('day', self::DAY)->count());
+        $this->assertSame(1, $db->table('footfall_heat_el')->eq('day', $recentDay)->count());
+        $this->assertSame(1, $db->table('footfall_heat_grid')->eq('day', $recentDay)->count());
+        $this->assertSame(1, $db->table('footfall_heat_scroll')->eq('day', $recentDay)->count());
+    }
+
+    public function testBatchUpsertAccumulatesThirtyDistinctClicksAcrossRepeatedBeacons(): void
+    {
+        $this->heatmaps(true);
+        $this->hit(['p' => '/pricing']);
+        $clicks = [];
+        for ($i = 0; $i < Heat::CLICKS_MAX; $i++) {
+            $clicks[] = ["#btn-$i", "Btn $i", $i % Heat::COLS, $i * 2, $i % 2];
+        }
+        $this->assertSame('stored', $this->beacon(['v' => ['lcp' => 1100, 'inp' => 60], 'c' => $clicks, 'y' => 8], '/pricing'));
+        $this->assertSame('stored', $this->beacon(['c' => $clicks, 'y' => 8], '/pricing'));
+
+        $db = $this->container['db'];
+        $this->assertSame(Heat::CLICKS_MAX, $db->table('footfall_heat_el')->eq('site_id', $this->siteId)->count());
+        $this->assertSame(2 * Heat::CLICKS_MAX, (int) $db->table('footfall_heat_el')->eq('site_id', $this->siteId)->sum('clicks'));
+        $this->assertSame(Heat::CLICKS_MAX, (int) $db->table('footfall_heat_el')->eq('site_id', $this->siteId)->sum('rage'));
+        $this->assertSame(2, (int) $db->table('footfall_heat_scroll')->eq('site_id', $this->siteId)->eq('band', 8)->findOneColumn('views'));
     }
 
     private function heatmaps(bool $on): void

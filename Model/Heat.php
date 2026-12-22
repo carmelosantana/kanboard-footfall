@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Footfall\Model;
 
 use Kanboard\Core\Base;
 use PDO;
+use Throwable;
 
 /**
  * Heatmap counters. Clicks are kept per element (a short selector and a label) and per cell of a coarse page grid,
@@ -58,12 +59,30 @@ final class Heat extends Base
             $cells[$key] ??= ['col' => $col, 'line' => $line, 'clicks' => 0];
             $cells[$key]['clicks']++;
         }
+        if ($elements === [] && $cells === [] && $band === null) {
+            return;
+        }
         $base = ['site_id' => $siteId, 'day' => $day, 'path' => $path, 'device' => $device];
-        $this->bump('footfall_heat_el', $base, $elements, ['clicks', 'rage']);
-        $this->bump('footfall_heat_grid', $base, $cells, ['clicks']);
-        if ($band !== null) {
-            $key = self::key($path, $device, 'band', (string) $band);
-            $this->bump('footfall_heat_scroll', $base, [$key => ['band' => $band, 'views' => 1]], ['views']);
+        $pdo = $this->db->getConnection();
+        $ownTx = !$pdo->inTransaction();
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        try {
+            $this->bump('footfall_heat_el', $base, $elements, ['clicks', 'rage']);
+            $this->bump('footfall_heat_grid', $base, $cells, ['clicks']);
+            if ($band !== null) {
+                $key = self::key($path, $device, 'band', (string) $band);
+                $this->bump('footfall_heat_scroll', $base, [$key => ['band' => $band, 'views' => 1]], ['views']);
+            }
+            if ($ownTx) {
+                $pdo->commit();
+            }
+        } catch (Throwable $error) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $error;
         }
     }
 
@@ -124,10 +143,16 @@ final class Heat extends Base
         return array_map(static fn (array $r): array => ['col' => (int) $r['col'], 'line' => (int) $r['line'], 'clicks' => (int) $r['clicks']], $rows);
     }
 
-    public function prune(int $beforeDay): void
+    public function prune(int $beforeDay, ?array $siteIds = null): void
     {
+        $siteIds ??= $this->db->table('footfall_sites')->findAllByColumn('id');
+        if ($siteIds === []) {
+            return;
+        }
         foreach (['footfall_heat_el', 'footfall_heat_grid', 'footfall_heat_scroll'] as $table) {
-            $this->db->table($table)->lt('day', $beforeDay)->remove();
+            foreach ($siteIds as $siteId) {
+                $this->db->table($table)->eq('site_id', (int) $siteId)->lt('day', $beforeDay)->remove();
+            }
         }
     }
 
