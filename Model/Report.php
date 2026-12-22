@@ -303,9 +303,10 @@ final class Report extends Base
             $out[(int) $row['site_id']]['visitors'] = (int) $row['cur'];
             $out[(int) $row['site_id']]['previous'] = (int) $row['prev'];
         }
+        // Buckets group by their alias: PostgreSQL does not see two bound copies of the expression as the same one.
         $rows = $this->query('SELECT site_id, FLOOR((ts - ? - 1) / 3600) AS b, COUNT(DISTINCT visitor) AS n
             FROM footfall_events WHERE site_id IN ('.$this->in($ids).') AND kind = 0 AND ts > ? AND ts <= ?
-            GROUP BY site_id, FLOOR((ts - ? - 1) / 3600)', [$day, ...$ids, $day, $now, $day]);
+            GROUP BY site_id, b', [$day, ...$ids, $day, $now]);
         foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $bucket = (int) $row['b'];
             if ($bucket >= 0 && $bucket < 24) {
@@ -352,8 +353,8 @@ final class Report extends Base
         $minutes = [];
         $rows = $this->query('SELECT FLOOR((ts - ? - 1) / 60) AS b, SUM(CASE WHEN kind = 0 THEN 1 ELSE 0 END) AS views,
                 COUNT(DISTINCT CASE WHEN kind = 0 THEN visitor END) AS visitors
-            FROM footfall_events WHERE site_id = ? AND ts > ? AND ts <= ? GROUP BY FLOOR((ts - ? - 1) / 60)',
-            [$since, $siteId, $since, $now, $since]);
+            FROM footfall_events WHERE site_id = ? AND ts > ? AND ts <= ? GROUP BY b',
+            [$since, $siteId, $since, $now]);
         foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $minutes[(int) $row['b']] = $row;
         }
@@ -380,8 +381,8 @@ final class Report extends Base
         $active = $this->active($siteId, $now);
         $perMinute = array_fill(0, 30, 0);
         $buckets = $this->query('SELECT FLOOR((ts - ? - 1) / 60) AS b, COUNT(*) AS n FROM footfall_events
-            WHERE site_id = ? AND ts > ? AND ts <= ? GROUP BY FLOOR((ts - ? - 1) / 60)',
-            [$now - 1800, $siteId, $now - 1800, $now, $now - 1800]);
+            WHERE site_id = ? AND ts > ? AND ts <= ? GROUP BY b',
+            [$now - 1800, $siteId, $now - 1800, $now]);
         foreach ($buckets->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $index = (int) $row['b'];
             if ($index >= 0 && $index < 30) {
