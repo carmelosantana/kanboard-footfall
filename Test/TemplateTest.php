@@ -78,7 +78,8 @@ final class TemplateTest extends FootfallTestCase
         $page->show();
         $this->assertSame(1, substr_count($html, '<svg viewBox='));
         $this->assertSame(1, preg_match('~<div class="ff-canvas">.*?(<svg viewBox="0 0 1000 300".*?</svg>)~s', $html, $chart));
-        $this->assertSame(3, substr_count($chart[1], '<path '), 'Grid, area and line; no comparison was asked for.');
+        $this->assertSame(4, substr_count($chart[1], '<path '), 'Grid, area, line and today still filling; no comparison was asked for.');
+        $this->assertStringNotContainsString('class="ff-old"', $chart[1]);
         $this->assertStringContainsString('<span class="ff-lab">Desktop</span>', $all);
         $this->assertMatchesRegularExpression('~tab%5Btech%5D=browser">Browsers</a>~', $all, 'Browsers is a tab because Firefox rows exist.');
         $this->assertMatchesRegularExpression('~<h[12][^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
@@ -162,5 +163,23 @@ final class TemplateTest extends FootfallTestCase
             $this->assertStringNotContainsString('NaN', $chart);
             $this->assertStringNotContainsString('INF', $chart);
         }
+    }
+
+    public function testTodayIsDrawnAsStillFillingOnADailyChart(): void
+    {
+        $dash = $this->container['helper']->footfallDash;
+        $today = 86400 * 20000;
+        $series = [
+            ['ts' => $today - 86400, 'label' => 'y', 'views' => 40, 'visitors' => 30],
+            ['ts' => $today, 'label' => 't', 'views' => 2, 'visitors' => 1],
+        ];
+        $chart = $dash->chart($series, null, 'visitors', 'Visitors', 'day', [], 'Before', $today + 600);
+        $this->assertStringContainsString('Today, still filling', $chart);
+        $this->assertStringContainsString('(partial)', $chart);
+        $cmp = $dash->chart($series, [['visitors' => 5], ['visitors' => 30]], 'visitors', 'Visitors', 'day', [], 'Before', $today + 600);
+        $this->assertStringNotContainsString('−97%', $cmp, 'A day still filling is not compared.');
+        $this->assertStringContainsString('+500%', $cmp);
+        $done = $dash->chart($series, null, 'visitors', 'Visitors', 'day', [], 'Before', $today + 86400);
+        $this->assertStringNotContainsString('(partial)', $done);
     }
 }

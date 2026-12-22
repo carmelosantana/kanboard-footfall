@@ -69,7 +69,7 @@ foreach ($sites as $item) {
                 <header class="ff-ch"><h3><?= t('Sites') ?></h3></header>
                 <div class="ff-scroll"><table class="ff-t">
                     <thead><tr>
-                        <th scope="col"><?= t('Site') ?></th><th scope="col" class="ff-x"><?= t('Project') ?></th><th scope="col"><?= t('Visitors') ?></th>
+                        <th scope="col"><?= t('Site') ?></th><th scope="col" class="ff-x ff-l"><?= t('Project') ?></th><th scope="col"><?= t('Visitors') ?></th>
                         <?php if ($compare): ?><th scope="col"><?= t('Change') ?></th><?php endif ?>
                         <th scope="col" class="ff-x"><?= t('Views') ?></th><th scope="col" class="ff-x"><?= t('Bounce rate') ?></th><th scope="col"><span class="ff-vh"><?= t('Trend') ?></span></th>
                     </tr></thead>
@@ -77,7 +77,7 @@ foreach ($sites as $item) {
                     <?php foreach ($overview['rows'] as $row): ?>
                         <tr>
                             <th scope="row"><a href="<?= $siteHref((int) $row['site']['id']) ?>"><?= $d->e($row['site']['name']) ?></a><?php if ((int) $row['site']['enabled'] !== 1): ?> <small><?= t('paused') ?></small><?php endif ?></th>
-                            <td class="ff-x"><?= $d->e($row['site']['project_name']) ?></td>
+                            <td class="ff-x ff-l"><?= $d->e($row['site']['project_name']) ?></td>
                             <td><?= $d->int($row['totals']['visitors']) ?></td>
                             <?php if ($compare): ?><td><?= $d->badge(Display::delta($row['totals']['visitors'], $row['previous']['visitors'] ?? null)) ?></td><?php endif ?>
                             <td class="ff-x"><?= $d->int($row['totals']['views']) ?></td>

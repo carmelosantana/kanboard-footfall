@@ -294,7 +294,7 @@ final class DashHelper extends Base
         $w = 1000;
         $h = 300;
         $last = count($cur) - 1;
-        $partial = $unit === 'hour' && $series[$last]['ts'] + 3600 > $now ? 1 : 0;
+        $partial = $last > 0 && $series[$last]['ts'] + ($unit === 'hour' ? 3600 : 86400) > $now ? 1 : 0;
         $solid = $last - $partial;
         $x = static fn (int $i): float => $last > 0 ? round(100 * $i / $last, 1) : 50.0;
         $days = array_map(static fn (array $r): string => $unit === 'hour' ? $r['label'] : gmdate('M j', $r['ts']), $series);
@@ -319,7 +319,7 @@ final class DashHelper extends Base
 
         $legend = '<span><i class="ff-ln"></i>'.$label.'</span>'
             .($was !== null ? '<span><i class="ff-ln old"></i>'.$cmpLabel.'</span>' : '')
-            .($partial ? '<span><i class="ff-ln part"></i>'.t('Current hour, still filling').'</span>' : '')
+            .($partial ? '<span><i class="ff-ln part"></i>'.($unit === 'hour' ? t('Current hour, still filling') : t('Today, still filling')).'</span>' : '')
             .'<span class="ff-utc">'.($unit === 'hour' ? t('Per hour, UTC') : t('Per day, UTC')).'</span>';
         $grid = '';
         foreach ($ticks as $tick) {
@@ -352,7 +352,7 @@ final class DashHelper extends Base
         $rows = '';
         foreach ($cur as $i => $value) {
             $rows .= '<tr><th scope="row">'.$this->e($days[$i]).($partial && $i === $last ? ' ('.t('partial').')' : '').'</th><td>'.$this->int($value).'</td>'
-                .($was !== null ? '<td>'.$this->int($was[$i] ?? null).'</td><td>'.Display::fmtDelta(Display::delta($value, $was[$i] ?? null)).'</td>' : '').'</tr>';
+                .($was !== null ? '<td>'.$this->int($was[$i] ?? null).'</td><td>'.($partial && $i === $last ? Display::DASH : Display::fmtDelta(Display::delta($value, $was[$i] ?? null))).'</td>' : '').'</tr>';
         }
         $table = '<details class="ff-alt"><summary>'.t('Show as table').'</summary><div class="ff-scroll"><table class="ff-t"><thead><tr><th scope="col">'
             .($unit === 'hour' ? t('Hour') : t('Day')).'</th><th scope="col">'.$label.'</th>'

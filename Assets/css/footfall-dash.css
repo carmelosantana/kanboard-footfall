@@ -103,7 +103,7 @@
 .ff-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin-bottom: 14px; }
 .ff-head h2 { font-size: 21px; line-height: 1.2; font-weight: 650; }
 .ff-sub { margin-top: 5px; font-size: 13px; color: var(--ff-dim); }
-.ff-ctl { display: flex; flex-wrap: wrap; gap: 8px; }
+.ff-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .ff-state { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; padding: 0 8px; border-radius: 999px; background: var(--ff-soft); color: var(--ff-fg); font-size: 12px; font-weight: 600; line-height: 1.7; }
 .ff-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ff-good); }
@@ -260,6 +260,8 @@
 .ff-t thead th a:hover, .ff-t thead [aria-sort] { color: var(--ff-fg); font-weight: 650; }
 .ff-t thead i { margin-left: 3px; }
 .ff-t th:first-child { width: 100%; min-width: 7em; max-width: 0; padding-left: 0; text-align: left; }
+.ff-t .ff-l { padding-left: 24px; text-align: left; }
+#ff-all .ff-t :is(th, td) { vertical-align: middle; }
 .ff-t tbody th { overflow: hidden; }
 .ff-t tbody tr + tr > * { border-top: 1px solid var(--ff-soft); }
 .ff-t tbody th small, .ff-t tbody th .ff-row + code { display: block; padding: 0 8px 5px; overflow: hidden; text-overflow: ellipsis; }
@@ -468,7 +470,8 @@ a.ff-row[aria-current] { box-shadow: inset 0 0 0 1.5px var(--ff-fg); font-weight
 .ff-manage { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
 .ff-manage form { margin: 0; }
 .ff-custom { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.ff-custom input[type="date"] { font: inherit; padding: 4px 6px; border: 1px solid var(--ff-line); border-radius: var(--ff-r); background: var(--ff-card); color: var(--ff-fg); }
+.ff-custom input[type="date"], .ff-custom button { height: auto; }
+.ff-custom input[type="date"] { width: auto; max-width: 11em; margin: 0; font: inherit; padding: 4px 6px; border: 1px solid var(--ff-line); border-radius: var(--ff-r); background: var(--ff-card); color: var(--ff-fg); }
 .ff-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; }
 .ff-pick select { font: inherit; padding: 6px 8px; border: 1px solid var(--ff-line); border-radius: var(--ff-r); background: var(--ff-card); color: var(--ff-fg); max-width: 100%; }
 .ff-t td .ff-spark { width: 96px; height: 24px; }
