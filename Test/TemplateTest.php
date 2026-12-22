@@ -152,6 +152,7 @@ final class TemplateTest extends FootfallTestCase
             '<script defer src="https://kb.example/&quot;a&amp;b/plugins/Footfall/Assets/js/footfall.js" data-site="a123456789012345" referrerpolicy="strict-origin"></script>',
             $helper->tag($site)
         );
+        $this->assertStringContainsString('data-site="a123456789012345" data-heatmaps referrerpolicy', $helper->tag($site + ['heatmaps' => 1]));
         $this->assertSame(100, $helper->pct(150, 100));
         $this->assertSame(0, $helper->pct(100, 0));
         $this->assertSame(0, $helper->pct(-10, 100));

@@ -7,25 +7,39 @@ const script = readFileSync(new URL('../../Assets/js/footfall.js', import.meta.u
 const scriptPath = 'plugins/Footfall/Assets/js/footfall.js';
 const collectQuery = '?controller=FootfallCollectController&action=collect&plugin=Footfall';
 
-function loadTracker({ navigator = {}, localStorage = {}, storageThrows = false } = {}) {
+const views = (calls) => calls.filter(({ body }) => body.x === undefined);
+
+function loadTracker({ navigator = {}, localStorage = {}, storageThrows = false, dataset = { site: 'site-id' }, globals = {}, windowProps = {}, url = 'https://site.example/pricing?utm_source=newsletter&secret=1#top' } = {}) {
     const calls = [];
+    const handlers = {};
     const listeners = {};
-    const location = new URL('https://site.example/pricing?utm_source=newsletter&secret=1#top');
+    const timers = [];
+    const observers = {};
+    const on = (type, listener) => {
+        (handlers[type] ??= []).push(listener);
+        listeners[type] = (event) => handlers[type].forEach((h) => h(event));
+    };
+    const location = new URL(url);
     const sandbox = {
         document: {
-            currentScript: { src: 'https://kb.example/' + scriptPath, dataset: { site: 'site-id' } },
+            currentScript: { src: 'https://kb.example/' + scriptPath, dataset },
             referrer: 'https://news.example/article?secret=2#top',
-            addEventListener(type, listener) { listeners[type] = listener; },
+            title: 'Pricing',
+            visibilityState: 'visible',
+            documentElement: { scrollHeight: 2000, scrollWidth: 1000 },
+            addEventListener: on,
         },
-        window: {
-            addEventListener(type, listener) { listeners[type] = listener; },
-        },
+        window: { addEventListener: on, scrollY: 0, innerHeight: 500, ...windowProps },
+        screen: { width: 1440 },
         navigator,
         history: {
             pushState(state, title, url) {
                 assert.equal(this, sandbox.history);
                 location.href = new URL(url, location).href;
                 return 'original result';
+            },
+            replaceState(state, title, url) {
+                location.href = new URL(url, location).href;
             },
         },
         location,
@@ -35,6 +49,13 @@ function loadTracker({ navigator = {}, localStorage = {}, storageThrows = false 
             }
             return localStorage;
         },
+        setTimeout(fn) { timers.push(fn); return timers.length; },
+        clearTimeout(id) { timers[id - 1] = null; },
+        PerformanceObserver: class {
+            constructor(callback) { this.callback = callback; }
+            observe({ type }) { observers[type] = this.callback; }
+        },
+        performance: { getEntriesByType: (type) => (type === 'navigation' ? [{ responseStart: 120.4 }] : []) },
         URL,
         URLSearchParams,
         fetch(url, options) {
@@ -42,12 +63,16 @@ function loadTracker({ navigator = {}, localStorage = {}, storageThrows = false 
             return Promise.resolve();
         },
         __FOOTFALL_TEST__: true,
+        ...globals,
     };
+    sandbox.window.window = sandbox.window;
     const context = createContext(sandbox);
     const include = () => runInContext(script, context);
     include();
-    const { window, history, __footfallTest } = sandbox;
-    return { window, history, location, __footfallTest, calls, listeners, include };
+    const { window, history, document, __footfallTest } = sandbox;
+    const flushTimers = () => timers.splice(0).forEach((fn) => fn && fn());
+    const observe = (type, entries) => observers[type]?.({ getEntries: () => entries });
+    return { window, history, document, location, __footfallTest, calls, listeners, include, flushTimers, observe, sandbox };
 }
 
 test('derives the collect URL for root and subdirectory installs', () => {
@@ -83,7 +108,7 @@ test('sends one cookieless POST on load', () => {
     assert.equal(options.mode, 'no-cors');
     assert.equal(options.keepalive, true);
     assert.deepEqual(body, {
-        s: 'site-id', h: 'site.example', p: '/pricing', r: 'news.example', q: 'newsletter',
+        s: 'site-id', h: 'site.example', p: '/pricing', r: 'news.example', q: 'newsletter', w: 1440, i: 'Pricing',
     });
 });
 
@@ -100,11 +125,15 @@ test('including the tracker twice reports each view once', () => {
     include();
     history.pushState({}, '', '/signup');
     history.pushState({}, '', '/pricing');
-    assert.deepEqual(calls.map(({ body }) => body.p), ['/pricing', '/signup', '/pricing']);
+    assert.deepEqual(views(calls).map(({ body }) => body.p), ['/pricing', '/signup', '/pricing']);
 });
 
 test('reports views when pushState or popstate changes the path', () => {
-    const { history, location, calls, listeners } = loadTracker();
+    const loaded = loadTracker();
+    const { history, location, listeners } = loaded;
+    const calls = { get length() { return views(loaded.calls).length; } };
+    Object.defineProperty(calls, 1, { get: () => views(loaded.calls)[1] });
+    Object.defineProperty(calls, 2, { get: () => views(loaded.calls)[2] });
     assert.equal(history.pushState({}, '', '/signup'), 'original result');
     assert.equal(calls.length, 2);
     assert.equal(calls[1].body.p, '/signup');
@@ -125,7 +154,7 @@ test('reports explicit and delegated click events', () => {
     assert.equal(calls[1].body.n, 'signup');
 
     listeners.click({ target: { closest(selector) {
-        assert.equal(selector, '[data-footfall-event]');
+        assert.equal(selector, '[data-footfall-event],[data-umami-event]');
         return { dataset: { footfallEvent: 'demo' } };
     } } });
     assert.equal(calls[2].body.n, 'demo');
@@ -145,4 +174,115 @@ test('opts out for DNT, GPC and local storage, and tolerates unavailable storage
 
     assert.equal(loadTracker({ storageThrows: true }).calls.length, 1);
     assert.equal(loadTracker({ localStorage: { get footfallIgnore() { throw new Error('Denied'); } } }).calls.length, 1);
+});
+
+
+test('accepts Umami tags: data-website-id, data-umami-event attributes and window.umami.track', () => {
+    const { window, calls, listeners } = loadTracker({ dataset: { websiteId: 'f6794da1-c243-4ad9-a580-1b8946c46369' } });
+    assert.equal(calls[0].body.s, 'f6794da1-c243-4ad9-a580-1b8946c46369');
+
+    window.umami.track('signup', { plan: 'pro', seats: 3 });
+    assert.deepEqual([calls[1].body.n, { ...calls[1].body.d }], ['signup', { plan: 'pro', seats: 3 }]);
+    window.umami.track();
+    assert.equal(calls[2].body.n, undefined, 'track() with no name is a page view.');
+    window.footfall('upgrade', { from: 'free' });
+    assert.deepEqual({ ...calls[3].body.d }, { from: 'free' });
+
+    listeners.click({ target: { closest: () => ({ dataset: { umamiEvent: 'buy', umamiEventPlan: 'pro', umamiEventCurrencyCode: 'EUR', other: 'x' } }) } });
+    assert.deepEqual([calls[4].body.n, { ...calls[4].body.d }], ['buy', { plan: 'pro', currencyCode: 'EUR' }]);
+});
+
+test('an existing window.umami is left alone', () => {
+    const umami = { track() {} };
+    assert.equal(loadTracker({ windowProps: { umami } }).window.umami, umami);
+});
+
+test('sends language, screen width, title, tag, the other UTM fields and a paid-click flag', () => {
+    const { calls } = loadTracker({
+        url: 'https://site.example/?utm_source=ads&utm_medium=cpc&utm_campaign=winter&gclid=abc123',
+        dataset: { site: 'site-id', tag: 'beta' },
+        navigator: { language: 'de-AT' },
+    });
+    const body = calls[0].body;
+    assert.deepEqual({ ...body.u }, { medium: 'cpc', campaign: 'winter' });
+    assert.equal(body.q, 'ads');
+    assert.deepEqual([body.k, body.l, body.w, body.t, body.i], [1, 'de-AT', 1440, 'beta', 'Pricing']);
+    assert.equal(JSON.stringify(body).includes('abc123'), false, 'The click id value is never sent.');
+});
+
+test('debounces replaceState, and auto page views can be turned off', () => {
+    const { history, calls, flushTimers } = loadTracker();
+    history.replaceState({}, '', '/a');
+    history.replaceState({}, '', '/b');
+    assert.equal(views(calls).length, 1);
+    flushTimers();
+    assert.deepEqual(views(calls).map(({ body }) => body.p), ['/pricing', '/b']);
+
+    const manual = loadTracker({ dataset: { site: 'site-id', autoPageview: 'false' } });
+    manual.history.pushState({}, '', '/next');
+    assert.equal(views(manual.calls).length, 0);
+    manual.window.umami.track();
+    assert.equal(views(manual.calls)[0].body.p, '/next');
+});
+
+test('skips excluded paths and lets a before-send hook change or cancel a hit', () => {
+    const excluded = loadTracker({ url: 'https://site.example/admin/users', dataset: { site: 'site-id', exclude: '/admin/*, /draft' } });
+    assert.equal(excluded.calls.length, 0);
+    excluded.history.pushState({}, '', '/draft');
+    assert.equal(excluded.calls.length, 0);
+    excluded.history.pushState({}, '', '/drafts');
+    assert.equal(excluded.calls.length, 1);
+
+    const seen = [];
+    const hooked = loadTracker({ dataset: { site: 'site-id', beforeSend: 'shape' } });
+    hooked.window.shape = (type, hit) => { seen.push(type); return hit.n === 'secret' ? false : { ...hit, p: '/masked' }; };
+    hooked.window.footfall('secret');
+    hooked.window.footfall('ok');
+    assert.deepEqual(seen, ['event', 'event']);
+    assert.deepEqual(hooked.calls.slice(1).map(({ body }) => [body.n, body.p]), [['ok', '/masked']]);
+});
+
+test('sends one page-leave beacon with web vitals', () => {
+    const { calls, listeners, observe, document } = loadTracker();
+    observe('largest-contentful-paint', [{ startTime: 900 }, { startTime: 1234.56 }]);
+    observe('layout-shift', [{ value: 0.05, hadRecentInput: false }, { value: 0.5, hadRecentInput: true }, { value: 0.01 }]);
+    observe('paint', [{ name: 'first-contentful-paint', startTime: 600 }]);
+    observe('event', [{ duration: 40 }, { duration: 180 }]);
+    document.visibilityState = 'hidden';
+    listeners.visibilitychange();
+    listeners.pagehide();
+    const beacons = calls.filter(({ body }) => body.x === 1);
+    assert.equal(beacons.length, 1);
+    assert.deepEqual({ ...beacons[0].body.v }, { lcp: 1235, cls: 0.06, fcp: 600, inp: 180, ttfb: 120 });
+    assert.equal(beacons[0].body.p, '/pricing');
+    assert.equal(beacons[0].body.c, undefined, 'No clicks without data-heatmaps.');
+});
+
+test('with data-heatmaps, records element clicks, rage clicks and scroll depth, and flushes on navigation', () => {
+    const { calls, listeners, history, sandbox } = loadTracker({ dataset: { site: 'site-id', heatmaps: '' } });
+    const button = {
+        tagName: 'BUTTON', id: 'buy', classList: [], textContent: '  Buy\n now  ', getAttribute: () => null,
+        parentElement: { tagName: 'MAIN', id: '', classList: ['shop'], parentElement: null },
+    };
+    const field = { tagName: 'INPUT', id: '', classList: ['email'], value: 'me@example.com', getAttribute: () => null, parentElement: button.parentElement };
+    const click = (el, x, y) => listeners.click({ target: { closest: (sel) => (sel.includes('data-umami-event') ? null : el) }, pageX: x, pageY: y, timeStamp: 1000 });
+    click(button, 150, 520);
+    click(button, 150, 520);
+    click(button, 151, 520);
+    click(field, 990, 10);
+    sandbox.window.scrollY = 1100;
+    listeners.scroll();
+    history.pushState({}, '', '/next');
+
+    const beacon = calls.find(({ body }) => body.x === 1).body;
+    assert.equal(beacon.p, '/pricing', 'Clicks belong to the page they happened on.');
+    assert.deepEqual(beacon.c.map((c) => [...c]), [
+        ['#buy', 'Buy now', 3, 10, 0],
+        ['#buy', 'Buy now', 3, 10, 0],
+        ['#buy', 'Buy now', 3, 10, 1],
+        ['main.shop>input.email', '', 19, 0, 0],
+    ]);
+    assert.equal(beacon.y, 8);
+    assert.equal(JSON.stringify(beacon).includes('me@example.com'), false, 'Typed values are never read.');
+    assert.equal(views(calls).at(-1).body.p, '/next');
 });

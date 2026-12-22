@@ -24,7 +24,7 @@ class Ingest extends Base
             return 'body';
         }
 
-        $site = $this->footfallSites->byPublicId($hit->s);
+        $site = $this->footfallSites->byPublicId($hit->s) ?? $this->footfallSites->byUuid($hit->s);
         if ($site === null || ($site['kind'] ?? 'web') !== 'web') {
             return 'site';
         }

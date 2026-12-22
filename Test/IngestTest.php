@@ -43,6 +43,16 @@ final class IngestTest extends FootfallTestCase
         $this->assertSame(self::NOW, (int) $row['ts']);
     }
 
+    public function testTheWebsiteIdOfAnUmamiTagNamesTheSiteToo(): void
+    {
+        $uuid = $this->sites->find($this->projectId, $this->siteId)['uuid'];
+        $body = json_encode(['s' => $uuid, 'h' => 'example.com', 'p' => '/', 'k' => 1, 'l' => 'de-AT', 'w' => 1440, 'u' => ['medium' => 'cpc']]);
+        $this->assertSame('stored', $this->ingest->record($body, ['HTTP_USER_AGENT' => self::UA], self::IP, self::NOW));
+        $row = $this->events()[0];
+        $this->assertSame([$this->siteId, 'de', 'cpc'], [(int) $row['site_id'], $row['lang'], $row['utm_medium']]);
+        $this->assertSame('Paid other', $row['channel'], 'A click id with a cpc medium counts as paid.');
+    }
+
     public function testSourcesAndPaths(): void
     {
         $path = '/'.str_repeat('界', 100);

@@ -6,7 +6,7 @@ $remove = fn (string $action, string $field, int $id): string => '<form method="
     .$this->form->csrf().'<input type="hidden" name="'.$field.'" value="'.$id.'"><button type="submit" class="ff-btn ff-quiet">'.t('Remove').'</button></form>';
 $isApp = ($site['kind'] ?? 'web') === 'app';
 $switches = [
-    'heatmaps' => [t('Heatmaps'), t('Count clicks per element and how far people scroll. No recording, nothing per person.')],
+    'heatmaps' => [t('Heatmaps'), t('Count clicks per element and how far people scroll. No recording, nothing per person. The tag gains data-heatmaps: copy it again from Setup.')],
     'replay' => [t('Session replay'), t('Record visits from people who agree to it, with text and inputs masked. Managers only can watch.')],
     'titles' => [t('Page titles'), t('Keep each page\'s title next to its path.')],
     'report_weekly' => [t('Weekly email'), t('Send the project managers a short summary every Monday.')],

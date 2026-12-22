@@ -48,7 +48,8 @@ final class FootfallHelper extends Base
 
         $src = $this->text($url.'/plugins/Footfall/Assets/js/footfall.js');
         $id = $this->text($site['public_id']);
-        return '<script defer src="'.$src.'" data-site="'.$id.'" referrerpolicy="strict-origin"></script>';
+        $heat = (int) ($site['heatmaps'] ?? 0) === 1 ? ' data-heatmaps' : '';
+        return '<script defer src="'.$src.'" data-site="'.$id.'"'.$heat.' referrerpolicy="strict-origin"></script>';
     }
 
     /** What to do about a site that counts nothing, as plain text. Empty while hits arrive. */
