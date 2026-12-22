@@ -23,13 +23,15 @@ function setup({ replies = [], options = {} } = {}) {
             return { status: reply };
         },
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
-        clearTimeout: () => {},
+        clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1] = null; },
         ...options,
     });
     const tick = async () => {
         const pending = timers.splice(0);
-        for (const { fn } of pending) {
-            await fn();
+        for (const item of pending) {
+            if (item) {
+                await item.fn();
+            }
         }
     };
     return { client, sent, timers, tick };
@@ -112,4 +114,29 @@ test('debug builds are marked and props are trimmed to plain values', async () =
     await client.flush();
     assert.equal(sent[0].body.system.debug, true);
     assert.deepEqual(sent[0].body.events[0].props, { ok: true, n: 2, s: 'a'.repeat(500) });
+});
+
+test('backs off exponentially on 429/5xx/network errors and does not retry on every event past batch size', async () => {
+    const { client, sent, timers, tick } = setup({ replies: [429, 503, new Error('offline'), 202, 202] });
+    for (let i = 0; i < 60; i++) {
+        client.screen('/s' + i);
+        await Promise.resolve();
+        await Promise.resolve();
+    }
+    assert.equal(sent.length, 1, 'After a 429 failure, subsequent events must wait for the retry timer instead of firing per event.');
+    assert.equal(timers.at(-1).ms, 10000);
+
+    await tick(); // 2nd failure (503)
+    assert.equal(sent.length, 2);
+    assert.equal(timers.at(-1).ms, 20000);
+
+    await tick(); // 3rd failure (offline)
+    assert.equal(sent.length, 3);
+    assert.equal(timers.at(-1).ms, 40000);
+
+    await tick(); // 4th try succeeds (202), drains remaining batches
+    assert.equal(client.size(), 0);
+    // After recovery, the next event schedules the normal 10s interval again.
+    client.screen('/after');
+    assert.equal(timers.at(-1).ms, 10000);
 });

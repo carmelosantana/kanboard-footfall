@@ -4,6 +4,7 @@
 const BATCH = 25;
 const QUEUE_MAX = 500;
 const INTERVAL = 10000;
+const BACKOFF_MAX = 300000;
 
 function screenPath(name) {
     return '/' + String(name).replace(/^\/+/, '');
@@ -48,13 +49,22 @@ export function createClient(options) {
     let current = '/';
     let stopped = false;
     let sending = null;
+    let failures = 0;
+
+    function clearTimer() {
+        if (timer !== null) {
+            cancel(timer);
+            timer = null;
+        }
+    }
 
     function schedule() {
         if (timer === null && !stopped) {
+            const delay = failures > 0 ? Math.min(BACKOFF_MAX, INTERVAL * (2 ** (failures - 1))) : INTERVAL;
             timer = later(() => {
                 timer = null;
                 return flush();
-            }, INTERVAL);
+            }, delay);
         }
     }
 
@@ -66,7 +76,7 @@ export function createClient(options) {
         if (queue.length > QUEUE_MAX) {
             queue = queue.slice(queue.length - QUEUE_MAX);
         }
-        if (queue.length >= BATCH) {
+        if (queue.length >= BATCH && failures === 0) {
             flush();
         } else {
             schedule();
@@ -94,12 +104,18 @@ export function createClient(options) {
                     status = 0;
                 }
                 if (status === 0 || status === 429 || status >= 500) {
+                    failures++;
+                    clearTimer();
                     schedule();
                     break;
                 }
+                failures = 0;
                 // The cap may have trimmed the queue while this batch was in flight: remove exactly what was sent.
                 const done = new Set(batch);
                 queue = queue.filter((event) => !done.has(event));
+            }
+            if (!queue.length) {
+                clearTimer();
             }
         })();
         try {
@@ -128,10 +144,7 @@ export function createClient(options) {
         stop() {
             stopped = true;
             queue = [];
-            if (timer !== null) {
-                cancel(timer);
-                timer = null;
-            }
+            clearTimer();
         },
     };
 }
