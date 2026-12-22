@@ -75,6 +75,17 @@ final class TemplateTest extends FootfallTestCase
             $withoutCharts = preg_replace('~<svg (?:class="(?:kd-spark|ff-sil)" )?viewBox="[^"]*"[^>]*>.*?</svg>~s', '', $html);
             $this->assertDoesNotMatchRegularExpression('~<(?:script|img|svg|b>bold)\b~', $withoutCharts, $view);
         }
+        $this->assertStringContainsString('75th percentile, real visitors', $html);
+        $today = time();
+        $this->container['db']->table('footfall_vitals')->insert(['site_id' => $site, 'ts' => $today, 'day' => (int) gmdate('Ymd', $today), 'path' => '/', 'metric' => 'lcp', 'value' => 1000]);
+        foreach (['experience' => 'all visitors: filters do not apply', 'brief' => 'web vitals pass for all visitors.'] as $view => $label) {
+            $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'view' => $view]);
+            $page->show();
+            $this->assertStringNotContainsString($label, $html, $view);
+            $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'view' => $view, 'f' => ['device' => 'desktop']]);
+            $page->show();
+            $this->assertStringContainsString($label, $html, $view);
+        }
         foreach ([$name, $path, $source, $event] as $hostile) {
             $this->assertStringNotContainsString($hostile, $all);
             $this->assertStringContainsString($e($hostile), $all);

@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Footfall\Test;
 
 use Kanboard\Plugin\Footfall\Model\Query;
 use Kanboard\Plugin\Footfall\Model\Report;
+use Kanboard\Plugin\Footfall\Model\Stats;
 use Kanboard\Plugin\Footfall\Test\Support\QueryLog;
 
 final class ReportTest extends FootfallTestCase
@@ -338,6 +339,27 @@ final class ReportTest extends FootfallTestCase
         $vitals = $this->report->vitals($q);
         $this->assertSame(['p75' => 3000.0, 'samples' => 4, 'good' => 50, 'ni' => 25, 'poor' => 25], array_intersect_key($vitals['lcp'], ['p75' => 0, 'samples' => 0, 'good' => 0, 'ni' => 0, 'poor' => 0]));
         $this->assertArrayNotHasKey('inp', $vitals);
+    }
+
+    public function testAFilteredPageReadsVitalsFromTheDailyTotalsLikeAnUnfilteredOne(): void
+    {
+        $db = $this->container['db'];
+        foreach ([[20261210, [1000, 2000]], [20261211, [3000, 9000]], [20261213, [4000]]] as [$day, $values]) {
+            foreach ($values as $lcp) {
+                $db->table('footfall_vitals')->insert(['site_id' => $this->site, 'ts' => strtotime($day.' 12:00 UTC'), 'day' => $day, 'path' => '/', 'metric' => 'lcp', 'value' => $lcp]);
+            }
+        }
+        $stats = new Stats($this->container);
+        $stats->rollupDay($this->site, 20261210);
+        $stats->rollupDay($this->site, 20261211);
+
+        $plain = Query::fromRequest($this->site, ['range' => '7d'], $this->now);
+        $filtered = Query::fromRequest($this->site, ['range' => '7d', 'f' => ['country' => 'AT']], $this->now);
+        $this->assertNotSame([], $filtered->filters);
+        $expected = $this->report->vitals($plain);
+        $this->assertSame(5, $expected['lcp']['samples']);
+        // Vitals are kept without a visitor's country or device, so a filter cannot narrow them.
+        $this->assertSame($expected, $this->report->vitals($filtered));
     }
 
     public function testAnEmptySiteReportsZerosNotErrors(): void

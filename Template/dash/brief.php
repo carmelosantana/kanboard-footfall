@@ -116,7 +116,7 @@ $dig = static function (string $id, string $question, string $answer, string $bo
     }
     $chips .= '</ul>';
     echo $dig('exp', t('How does it feel?'),
-        $vitals === [] ? t('No web vitals yet. They arrive with the next version of the tag.') : '<b>'.t('%d of %d', count(array_filter($vitals, static fn (string $r): bool => $r === 'good')), count($vitals)).'</b> '.t('web vitals pass.'),
+        $vitals === [] ? t('No web vitals yet. They arrive with the next version of the tag.') : '<b>'.t('%d of %d', count(array_filter($vitals, static fn (string $r): bool => $r === 'good')), count($vitals)).'</b> '.($page['q']->filters === [] ? t('web vitals pass.') : t('web vitals pass for all visitors.')),
         $vitals === [] ? '' : $chips, 'experience', t('Vitals, heatmap, replays'));
 
     echo $dig('when', t('When do they come?'),

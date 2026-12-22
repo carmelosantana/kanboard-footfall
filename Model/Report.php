@@ -36,8 +36,9 @@ final class Report extends Base
     /**
      * Runs one page's reads with each filtered window read once. A filter can match only by scanning every hit in
      * the window, and a page asks for the same window a dozen times or more; inside $read the first ask stores the
-     * matching hits in a temporary table and every later read uses that instead. SQLite stores only the ids, which it looks up faster. The tables are dropped
-     * when the outermost call returns, so nothing outlives the page and no later write is missed.
+     * matching hits in a temporary table and every later read uses that instead. SQLite stores only the ids, which
+     * it looks up faster. The tables are dropped when the outermost call returns, so nothing outlives the page and
+     * no later write is missed.
      *
      * @template T
      * @param callable(): T $read
@@ -783,12 +784,16 @@ final class Report extends Base
     /** p75 and the good / needs-improvement / poor split per metric, for metrics with samples. */
     public function vitals(Query $q): array
     {
+        // Samples are kept without a visitor's country, device or visit, so filters cannot apply to them.
+        foreach (array_keys($q->filters) as $dim) {
+            $q = $q->without($dim);
+        }
         $out = [];
         [$rolled, $raw] = $this->split($q);
         foreach (self::VITALS as $metric => $thresholds) {
             $parts = [];
             if ($raw !== null) {
-                $parts[] = $this->rawVital($q->siteId, $metric, $q->firstDay(), $q->lastDay(), $q->filters === [] ? $this->unrolledDays($q, $rolled) : null);
+                $parts[] = $this->rawVital($q->siteId, $metric, $q->firstDay(), $q->lastDay(), $this->unrolledDays($q, $rolled));
             }
             if ($rolled !== []) {
                 $row = $this->query("SELECT SUM(views) AS samples, SUM(visitors) AS good, SUM(bounces) AS ni, SUM(seconds) AS poor,

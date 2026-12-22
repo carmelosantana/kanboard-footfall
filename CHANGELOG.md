@@ -15,6 +15,8 @@
 - On PostgreSQL, a site's settings no longer say a share link is active when nobody has made one.
 - Filtered dashboard pages are faster on PostgreSQL and MariaDB: a page copies its matching hits once and reads the
   copy. Outcomes with funnels takes its visit count from the daily totals.
+- Web vitals on a filtered page come from the daily totals, like on an unfiltered one, and the page says that filters
+  do not apply to them. Before, a filter changed the figure slightly without narrowing it.
 
 ## 1.2.0 — 2026-12-23
 
