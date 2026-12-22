@@ -118,6 +118,28 @@ final class SiteSettingsTest extends FootfallTestCase
         $this->assertForbidden(fn () => $this->render('appKey', [], 'POST'));
     }
 
+    public function testAnAppIsAddedWithoutADomain(): void
+    {
+        $this->assertMatchesRegularExpression('~name="kind" value="app"~', $this->render('create'));
+        $this->container['response'] = $this->createMock(Response::class);
+        $this->pageRequest(['project_id' => $this->projectId], 'POST', ['name' => 'Phone app', 'kind' => 'app', 'domain' => '', 'csrf_token' => $this->csrf()], false);
+        (new FootfallSiteController($this->container))->save();
+        $app = array_values(array_filter($this->sites->forProject($this->projectId), static fn (array $s): bool => $s['kind'] === 'app'));
+        $this->assertCount(1, $app);
+        $this->assertMatchesRegularExpression('~\AFF-A-[a-z0-9]{20}\z~', $app[0]['app_key']);
+        $this->assertStringContainsString('id="footfall-app-key"', $this->render('settings', [], 'GET', (int) $app[0]['id']));
+
+        $html = '';
+        $response = $this->createMock(Response::class);
+        $response->method('html')->willReturnCallback(function (string $out) use (&$html): void {
+            $html = $out;
+        });
+        $this->container['response'] = $response;
+        $this->pageRequest(['project_id' => $this->projectId], 'POST', ['name' => 'No domain', 'kind' => 'web', 'domain' => '', 'csrf_token' => $this->csrf()], false);
+        (new FootfallSiteController($this->container))->save();
+        $this->assertStringContainsString('Enter one domain', $html, 'A website still needs its domain.');
+    }
+
     private function route(?int $siteId = null): array
     {
         return ['project_id' => $this->projectId, 'site_id' => $siteId ?? $this->siteId];

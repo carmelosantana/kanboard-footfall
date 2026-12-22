@@ -20,9 +20,11 @@ final class FootfallSiteController extends BaseController
         $project = $this->getProject();
         $this->requirePost();
         $values = $this->siteValues();
-        $id = $this->footfallSites->create((int) $project['id'], $values['name'], $values['domain'], time());
+        $kind = $this->request->getRawValue('kind') === 'app' ? 'app' : 'web';
+        $values['kind'] = $kind;
+        $id = $this->footfallSites->create((int) $project['id'], $values['name'], $values['domain'], time(), $kind);
         if ($id === 0) {
-            $error = $this->footfallSites->refusal((int) $project['id'], $values['name'], $values['domain']);
+            $error = $this->footfallSites->refusal((int) $project['id'], $values['name'], $values['domain'], null, $kind);
             $this->form($project, $values, null, $error ?: t('Could not add the site. Try again.'));
             return;
         }

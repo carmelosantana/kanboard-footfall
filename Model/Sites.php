@@ -164,11 +164,11 @@ final class Sites extends Base
     }
 
     /** The reason create() or update() would refuse these values, as plain text, or an empty string. */
-    public function refusal(int $projectId, string $name, string $domain, ?int $siteId = null): string
+    public function refusal(int $projectId, string $name, string $domain, ?int $siteId = null, string $kind = 'web'): string
     {
         return match (true) {
             !$this->validName(trim($name)) => e('Enter a name of 1 to %d characters.', self::SITE_NAME_MAX),
-            $this->normalizeDomain($domain) === '' => e('Enter one domain such as example.com.'),
+            $kind === 'web' && $this->normalizeDomain($domain) === '' => e('Enter one domain such as example.com.'),
             $siteId === null && !$this->projectModel->exists($projectId) => e('This project no longer exists.'),
             $siteId === null && count($this->forProject($projectId)) >= Limits::SITES_PER_PROJECT
                 => e('This project already has %d sites. Remove one first.', Limits::SITES_PER_PROJECT),

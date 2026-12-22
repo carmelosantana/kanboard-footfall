@@ -113,10 +113,24 @@ final class TemplateTest extends FootfallTestCase
 
         $this->assertStringContainsString('<code>&lt;/head&gt;</code>', $html);
         $this->assertStringContainsString('<strong>example.com/&lt;team&gt;&amp;lt;</strong>', $html);
-        $this->assertStringContainsString("<code>footfall('signup')</code>", $html);
+        $this->assertStringContainsString("<code>footfall('signup', { plan: 'pro' })</code>", $html);
         $this->assertStringContainsString('<code>data-footfall-event="signup"</code>', $html);
         $this->assertStringNotContainsString('&lt;strong&gt;', $html);
         $this->assertStringNotContainsString('&lt;code&gt;', $html);
+    }
+
+    public function testAppSetupShowsTheEndpointKeyAndAnSdkSnippet(): void
+    {
+        $this->assertTrue($this->container['configModel']->save(['application_url' => 'https://kb.example/']));
+        $this->container['memoryCache']->flush();
+        $project = $this->project();
+        $id = $this->sites->create($project, 'Phone <app>', '', time(), 'app');
+        $site = $this->sites->find($project, $id);
+        $html = $this->container['template']->render('Footfall:analytics/setup', ['site' => $site]);
+        $this->assertStringContainsString('https://kb.example/footfall/api/app', $html);
+        $this->assertStringContainsString($site['app_key'], $html);
+        $this->assertStringContainsString('Footfall.start', $html);
+        $this->assertStringNotContainsString('<script defer', $html, 'An app gets no web tag.');
     }
 
     public function testRemoveConfirmationEmphasizesTheEscapedSiteName(): void

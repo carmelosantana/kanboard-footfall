@@ -17,6 +17,24 @@ class Ingest extends Base
     public const VISIT_GAP = 1800;
     public const VITALS = ['lcp' => 60000, 'inp' => 60000, 'cls' => 10, 'fcp' => 60000, 'ttfb' => 60000];
 
+    /** Rate counts read once per batch and counted forward in memory, so a batch costs two reads, not two per hit. */
+    private ?array $memo = null;
+
+    /**
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function batched(callable $work): mixed
+    {
+        $this->memo = ['site' => [], 'visitor' => []];
+        try {
+            return $work();
+        } finally {
+            $this->memo = null;
+        }
+    }
+
     public function record(string $body, array $server, string $ip, int $now): string
     {
         $hit = $this->decode($body);
@@ -96,23 +114,28 @@ class Ingest extends Base
             return $this->drop($siteId, $day, 'exclude');
         }
 
-        if ($this->siteHitsLastMinute($siteId, $now) >= Limits::SITE_PER_MINUTE) {
+        $siteHits = $this->memo === null ? $this->siteHitsLastMinute($siteId, $now)
+            : ($this->memo['site'][$siteId] ??= $this->siteHitsLastMinute($siteId, $now));
+        if ($siteHits >= Limits::SITE_PER_MINUTE) {
             return $this->drop($siteId, $day, 'rate');
         }
         $visitor = $this->visitor($siteId, $ip, $userAgent, $now);
-        [$recent, $visit] = $this->visitorWindow($siteId, $visitor, $now);
+        [$recent, $visit] = $this->memo === null ? $this->visitorWindow($siteId, $visitor, $now)
+            : ($this->memo['visitor'][$siteId.':'.$visitor] ??= $this->visitorWindow($siteId, $visitor, $now));
         if ($recent >= Limits::VISITOR_PER_MINUTE) {
             return $this->drop($siteId, $day, 'rate');
         }
+        // An app event may carry its own time, already clamped to the last hour.
+        $ts = isset($hit['ts']) ? (int) $hit['ts'] : $now;
 
         $source = Normalize::referrerHost((string) ($hit['referrer'] ?? ''), $domain);
         $utm = $hit['utm'] ?? array_fill_keys(Normalize::UTM_KEYS, '');
         $row = [
             'site_id' => $siteId,
-            'ts' => $now,
-            'day' => $day,
+            'ts' => $ts,
+            'day' => (int) gmdate('Ymd', $ts),
             'visitor' => $visitor,
-            'visit' => $visit ?? substr(hash('sha256', $visitor.':'.$now), 0, 16),
+            'visit' => $visit ??= substr(hash('sha256', $visitor.':'.$now), 0, 16),
             'kind' => (int) $event,
             'path' => $path,
             'source' => $source,
@@ -138,6 +161,10 @@ class Ingest extends Base
         ];
         if (!$this->db->table('footfall_events')->insert($row)) {
             throw new RuntimeException('Footfall could not store the hit.');
+        }
+        if ($this->memo !== null) {
+            $this->memo['site'][$siteId]++;
+            $this->memo['visitor'][$siteId.':'.$visitor] = [$recent + 1, $visit];
         }
         if ($event && ($hit['props'] ?? []) !== []) {
             $this->storeProps((int) $this->db->getLastId(), $siteId, $day, $hit['props']);

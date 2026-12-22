@@ -20,6 +20,7 @@ use Kanboard\Plugin\Footfall\Model\McpFootfall;
 use Kanboard\Plugin\Footfall\Model\Sites;
 use Kanboard\Plugin\Footfall\Model\Stats;
 use Kanboard\Plugin\Footfall\Model\State;
+use Kanboard\Plugin\Footfall\Model\AppIngest;
 use Kanboard\Plugin\Footfall\Model\Goals;
 use Kanboard\Plugin\Footfall\Model\Heat;
 use Kanboard\Plugin\Footfall\Model\Report;
@@ -45,6 +46,7 @@ final class Plugin extends Base
         $this->container['footfallReport'] = static fn (Container $container): Report => new Report($container);
         $this->container['footfallGoals'] = static fn (Container $container): Goals => new Goals($container);
         $this->container['footfallHeat'] = static fn (Container $container): Heat => new Heat($container);
+        $this->container['footfallApp'] = static fn (Container $container): AppIngest => new AppIngest($container);
         $this->container['footfallUmami'] = static fn (Container $container): Umami => new Umami($container);
         $this->container['footfallUmamiApi'] = static fn (Container $container): UmamiApi => new UmamiApi($container);
         $this->container['footfallKeys'] = static fn (Container $container): Keys => new Keys($container);

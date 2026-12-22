@@ -14,7 +14,7 @@ final class Umami extends Base
     private const CORS = [
         'Access-Control-Allow-Origin' => '*',
         'Access-Control-Allow-Methods' => 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers' => 'Content-Type, Authorization, x-umami-website-id, x-umami-hostname, x-umami-cache, x-umami-share-token, x-umami-api-key',
+        'Access-Control-Allow-Headers' => 'Content-Type, Authorization, x-umami-website-id, x-umami-hostname, x-umami-cache, x-umami-share-token, x-umami-api-key, App-Key',
         'Access-Control-Max-Age' => '86400',
     ];
 
@@ -22,6 +22,16 @@ final class Umami extends Base
     {
         if ($method === 'OPTIONS') {
             return $this->reply(204, null);
+        }
+        if ($path === '/api/app') {
+            if ($method !== 'POST') {
+                return $this->reply(405, ['message' => 'Method not allowed.']);
+            }
+            if (strlen($body) > Limits::COMPAT_BODY_MAX) {
+                return $this->reply(413, ['message' => 'Request too large.']);
+            }
+            [$status, $data] = $this->footfallApp->handle($body, $server, $ip, $now);
+            return $this->reply($status, $data);
         }
         if ($path === '/api/send' || $path === '/api/batch' || $path === '/api/record') {
             if ($method !== 'POST') {
@@ -64,18 +74,21 @@ final class Umami extends Base
         if (!is_array($items) || !array_is_list($items) || count($items) > 100) {
             return $this->reply(400, ['message' => 'Bad request.']);
         }
-        $details = [];
-        $cache = null;
-        foreach ($items as $index => $item) {
-            [$status, $reply] = is_array($item) && !array_is_list($item)
-                ? $this->one($item, $server, $ip, $now)
-                : [400, ['message' => 'Bad request.']];
-            if ($status >= 400) {
-                $details[] = ['index' => $index, 'response' => $reply];
-            } else {
-                $cache ??= $reply['cache'] ?? null;
+        [$details, $cache] = $this->footfallIngest->batched(function () use ($items, $server, $ip, $now): array {
+            $details = [];
+            $cache = null;
+            foreach ($items as $index => $item) {
+                [$status, $reply] = is_array($item) && !array_is_list($item)
+                    ? $this->one($item, $server, $ip, $now)
+                    : [400, ['message' => 'Bad request.']];
+                if ($status >= 400) {
+                    $details[] = ['index' => $index, 'response' => $reply];
+                } else {
+                    $cache ??= $reply['cache'] ?? null;
+                }
             }
-        }
+            return [$details, $cache];
+        });
         return $this->reply(200, [
             'size' => count($items),
             'processed' => count($items) - count($details),
