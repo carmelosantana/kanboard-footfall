@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 — unreleased
+## 1.2.0 — 2026-12-23
 
 - Footfall now requires Harbor 2.10.0 or later. The trend chart, badges, sparklines, share bars and page layout come
   from Harbor's dash kit, which began as Footfall's own, so the two no longer carry separate copies. Counting visits is
