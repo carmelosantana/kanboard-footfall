@@ -8,7 +8,8 @@ use Kanboard\Plugin\Footfall\Model\Report;
 
 /**
  * Pieces of the analytics page. Every control is a plain link that rebuilds the page for a new URL state, so the
- * page works without script; footfall-dash.js only adds the chart readout, the realtime poll and copy buttons.
+ * page works without script; footfall-dash.js only adds the realtime poll. The chart, badges,
+ * sparklines and share bars are Harbor's dash kit.
  * Every label passes through e() here, once.
  */
 final class DashHelper extends Base
@@ -141,7 +142,7 @@ final class DashHelper extends Base
     public function badge(array $delta, bool $lowerIsBetter = false): string
     {
         return $delta['dir'] === 'none' ? ''
-            : '<span class="ff-d '.Display::tone($delta['dir'], $lowerIsBetter).'">'.Display::fmtDelta($delta).'</span>';
+            : $this->helper->dash->badge(Display::fmtDelta($delta), Display::tone($delta['dir'], $lowerIsBetter));
     }
 
     public function ptBadge(int|float|null $cur, int|float|null $prev, bool $lowerIsBetter = false): string
@@ -151,14 +152,12 @@ final class DashHelper extends Base
             return '';
         }
         $sign = $p['pts'] > 0 ? '+' : ($p['pts'] < 0 ? '−' : '');
-        return '<span class="ff-d '.Display::tone($p['dir'], $lowerIsBetter).'">'.$sign.abs($p['pts']).' <abbr title="'.$this->e(t('percentage points')).'">pt</abbr></span>';
+        return '<span class="kd-d '.Display::tone($p['dir'], $lowerIsBetter).'">'.$sign.abs($p['pts']).' <abbr title="'.$this->e(t('percentage points')).'">pt</abbr></span>';
     }
 
     public function spark(array $values): string
     {
-        $max = max([1, ...$values]);
-        return '<svg class="ff-spark" viewBox="0 0 100 24" preserveAspectRatio="none"'.self::AH.'><path d="'
-            .Display::linePath($values, 100, 20, $max).'" transform="translate(0 2)"/></svg>';
+        return $this->helper->dash->spark($values);
     }
 
     /** [plural, singular] names of a dimension. */
@@ -193,17 +192,17 @@ final class DashHelper extends Base
     public function rowCell(string $dim, array $row, int|float $top, bool $link = true, ?int $swatch = null): string
     {
         $text = $this->e($this->label($dim, $row['label']));
-        $inner = '<span class="ff-bar" style="--w:'.Display::pct($row['visitors'] ?? $row['views'] ?? 0, $top).'%"></span>'
-            .($swatch !== null ? '<i class="ff-sw" style="--c:'.$this->color($swatch).'"></i>' : '')
-            .'<span class="ff-lab">'.$text.'</span>';
+        $inner = '<span class="kd-bar" style="--w:'.Display::pct($row['visitors'] ?? $row['views'] ?? 0, $top).'%"></span>'
+            .($swatch !== null ? '<i class="kd-sw" style="--c:'.$this->color($swatch).'"></i>' : '')
+            .'<span class="kd-lab">'.$text.'</span>';
         $filterable = $link && isset(\Kanboard\Plugin\Footfall\Model\Query::FILTERS[$dim]) && $row['label'] !== '';
         if (!$filterable) {
-            return '<span class="ff-row">'.$inner.'</span>';
+            return '<span class="kd-row">'.$inner.'</span>';
         }
         $active = ($this->state['f'][$dim] ?? null) === $row['label'];
         $title = ($active ? t('Remove the filter') : t('Show only')).' '.$this->e($this->dimNames($dim)[1]).': '.$text;
         return $this->nav(['f' => [$dim => $active ? null : $row['label']]], $inner,
-            ' class="ff-row" title="'.$title.'"'.($active ? ' aria-current="true"' : ''));
+            ' class="kd-row" title="'.$title.'"'.($active ? ' aria-current="true"' : ''));
     }
 
     public function mini(string $dim, array $rows, int $n = 4): string
@@ -212,27 +211,21 @@ final class DashHelper extends Base
         $top = max([1, ...array_column($rows, 'visitors')]);
         $html = '<ol class="ff-mini">';
         foreach ($rows as $row) {
-            $html .= '<li>'.$this->rowCell($dim, $row, $top).'<span class="ff-n">'.$this->int($row['visitors']).'</span></li>';
+            $html .= '<li>'.$this->rowCell($dim, $row, $top).'<span class="kd-n">'.$this->int($row['visitors']).'</span></li>';
         }
         return $html.'</ol>';
     }
 
     public function color(int $i): string
     {
-        return $i < 5 ? 'var(--chart-'.($i + 1).')' : 'var(--ff-rest)';
+        return $i < 5 ? 'var(--chart-'.($i + 1).')' : 'var(--kd-rest)';
     }
 
     /** A stacked share bar; the aria label carries every share. */
     public function shareBar(array $rows, string $dim, string $label): string
     {
-        $parts = [];
-        $bars = '';
-        foreach ($rows as $i => $row) {
-            $name = $this->label($dim, $row['label']);
-            $parts[] = $name.' '.$row['share'].'%';
-            $bars .= '<i style="--w:'.$row['share'].';--c:'.$this->color($i).'" title="'.$this->e($name.' '.$row['share'].'%').'"></i>';
-        }
-        return '<div class="ff-share" role="img" aria-label="'.$this->e($label.': '.implode(', ', $parts)).'">'.$bars.'</div>';
+        return $this->helper->dash->share(array_map(
+            fn (array $row): array => ['label' => $this->label($dim, $row['label']), 'value' => $row['visitors']], $rows), $label);
     }
 
     public function dayHour(array $grid): string
@@ -241,7 +234,7 @@ final class DashHelper extends Base
         $hh = static fn (int $h): string => str_pad((string) $h, 2, '0', STR_PAD_LEFT);
         $head = '';
         for ($h = 0; $h < 24; ++$h) {
-            $head .= '<th scope="col">'.($h % 6 ? '<span class="ff-vh">'.$hh($h).'</span>' : $hh($h)).'</th>';
+            $head .= '<th scope="col">'.($h % 6 ? '<span class="kd-vh">'.$hh($h).'</span>' : $hh($h)).'</th>';
         }
         $body = '';
         foreach ($grid['cells'] as $d => $hours) {
@@ -252,13 +245,13 @@ final class DashHelper extends Base
             }
             $body .= '</tr>';
         }
-        return '<table class="ff-dh"><caption class="ff-vh">'.t('Page views by weekday and hour, UTC').'</caption><thead><tr><td></td>'.$head
+        return '<table class="ff-dh"><caption class="kd-vh">'.t('Page views by weekday and hour, UTC').'</caption><thead><tr><td></td>'.$head
             .'</tr></thead><tbody>'.$body.'</tbody></table><p class="ff-scale"'.self::AH.'>'.t('Fewer').'<i></i><i></i><i></i><i></i>'.t('More views').'</p>';
     }
 
     public function card(string $id, string $title, string $body, string $class = '', string $tools = ''): string
     {
-        return '<article class="ff-card'.($class !== '' ? ' '.$class : '').'" id="ff-'.$id.'"><header class="ff-ch"><h3>'.$title.'</h3>'
+        return '<article class="kd-card'.($class !== '' ? ' '.$class : '').'" id="ff-'.$id.'"><header class="kd-ch"><h3>'.$title.'</h3>'
             .$tools.'</header>'.$body.'</article>';
     }
 
@@ -266,19 +259,19 @@ final class DashHelper extends Base
     public function dimCard(string $id, string $title, array $card, bool $compare, bool $app = false, bool $swatch = false, string $pre = ''): string
     {
         if ($card['dim'] === null) {
-            return $this->card($id, $title, '<p class="ff-none">'.t('Nothing recorded for this range and filter.').'</p>');
+            return $this->card($id, $title, '<p class="kd-none">'.t('Nothing recorded for this range and filter.').'</p>');
         }
         $dim = $card['dim'];
         [$key, $dir] = $card['sort'] ?? ['', ''];
         $th = function (string $sortKey, string $label, bool $narrow = false) use ($id, $key, $dir): string {
             $next = $key === $sortKey ? ($dir === 'desc' ? 'asc' : 'desc') : ($sortKey === 'label' ? 'asc' : 'desc');
             $arrow = $key === $sortKey ? '<i'.self::AH.'>'.($dir === 'asc' ? '↑' : '↓').'</i>' : '';
-            return '<th scope="col"'.($narrow ? ' class="ff-x"' : '').($key === $sortKey ? ' aria-sort="'.$dir.'ending"' : '').'>'
+            return '<th scope="col"'.($narrow ? ' class="kd-x"' : '').($key === $sortKey ? ' aria-sort="'.$dir.'ending"' : '').'>'
                 .$this->nav(['sort' => [$id => $sortKey.'.'.$next]], $label.$arrow).'</th>';
         };
         $tabs = '';
         if (count($card['tabs']) > 1) {
-            $tabs = '<nav class="ff-tabs" aria-label="'.$this->e($title).'">';
+            $tabs = '<nav class="kd-tabs" aria-label="'.$this->e($title).'">';
             foreach ($card['tabs'] as $tab) {
                 $tabs .= $this->nav(['tab' => [$id => $tab], 'sort' => [$id => null]], $this->e($this->dimNames($tab)[0]),
                     $tab === $dim ? ' aria-current="true"' : '');
@@ -291,97 +284,48 @@ final class DashHelper extends Base
         foreach ($rows as $i => $row) {
             $body .= '<tr><th scope="row">'.$this->rowCell($dim, $row, $top, !$app, $swatch ? $i : null).'</th><td>'.$this->int($row['visitors']).'</td>'
                 .($compare ? '<td>'.$this->badge(Display::delta($row['visitors'], $row['prev_visitors'] ?? null)).'</td>' : '')
-                .'<td class="ff-x">'.$this->int($row['views']).'</td><td class="ff-x">'.$this->int($row['visits']).'</td></tr>';
+                .'<td class="kd-x">'.$this->int($row['views']).'</td><td class="kd-x">'.$this->int($row['visits']).'</td></tr>';
         }
         $head = '<thead><tr>'.$th('label', $this->e($this->dimNames($dim)[1])).$th('visitors', $app ? t('Users') : t('Visitors'))
             .($compare ? $th('change', t('Change')) : '').$th('views', $dim === 'event' ? t('Count') : t('Views'), true)
             .$th('visits', $app ? t('Sessions') : t('Visits'), true).'</tr></thead>';
-        return $this->card($id, $title, $pre.'<div class="ff-scroll"><table class="ff-t">'.$head.'<tbody>'.$body.'</tbody></table></div>'
+        return $this->card($id, $title, $pre.'<div class="kd-scroll"><table class="kd-t">'.$head.'<tbody>'.$body.'</tbody></table></div>'
             .($app ? '' : '<p class="ff-cardfoot">'.$this->csvLink($dim).'</p>'), '', $tabs);
     }
 
     /**
-     * The trend chart: current line (with a still-filling last hour), the comparison dashed, notes flagged, a
-     * pointer and keyboard readout fed by the table that follows it.
+     * The trend, drawn by Harbor's dash kit: the current line (with a still-filling last hour or day), the comparison
+     * dashed, and notes flagged. The kit escapes every name, so pass plain text: e(), not t().
      *
      * @param list<array{label: string, ts: int}> $series
      */
     public function chart(array $series, ?array $previous, string $metric, string $label, string $unit, array $notes, string $cmpLabel, int $now): string
     {
-        $cur = array_map(static fn (array $r): int => (int) $r[$metric], $series);
-        $was = $previous === null ? null : array_map(static fn (array $r): int => (int) $r[$metric], array_slice($previous, 0, count($series)));
-        if ($cur === []) {
-            return '<p class="ff-none">'.t('Nothing recorded for this range.').'</p>';
-        }
-        ['max' => $max, 'ticks' => $ticks] = Display::niceTicks(max([...$cur, ...($was ?? [])]));
-        $w = 1000;
-        $h = 300;
-        $last = count($cur) - 1;
-        $partial = $last > 0 && $series[$last]['ts'] + ($unit === 'hour' ? 3600 : 86400) > $now ? 1 : 0;
-        $solid = $last - $partial;
-        $x = static fn (int $i): float => $last > 0 ? round(100 * $i / $last, 1) : 50.0;
-        $days = array_map(static fn (array $r): string => $unit === 'hour' ? $r['label'] : gmdate('M j', $r['ts']), $series);
-        $line = Display::linePath($cur, $w, $h, $max, 0, $solid);
-
-        $flags = [];
-        if ($unit === 'day') {
+        $hourly = $unit === 'hour';
+        $values = static fn (array $rows): array => array_map(static fn (array $r): int => (int) $r[$metric], $rows);
+        $marks = [];
+        if (!$hourly) {
             $index = array_flip(array_map(static fn (array $r): int => (int) gmdate('Ymd', $r['ts']), $series));
             foreach ($notes as $note) {
                 if (isset($index[$note['day']])) {
-                    $flags[] = ['i' => $index[$note['day']], 'text' => $note['text']];
+                    $marks[] = ['at' => $index[$note['day']], 'text' => $note['text']];
                 }
             }
         }
-        $data = ['y' => array_map(static fn (int $v): float => Display::pct($v, $max), $cur)];
-        if ($was !== null) {
-            $data['z'] = array_map(static fn (int $v): float => Display::pct($v, $max), $was);
-        }
-        foreach ($flags as $flag) {
-            $data['a'][$flag['i']] = $flag['text'];
-        }
+        $last = end($series);
+        $filling = $last !== false && $last['ts'] + ($hourly ? 3600 : 86400) > $now;
 
-        $legend = '<span><i class="ff-ln"></i>'.$label.'</span>'
-            .($was !== null ? '<span><i class="ff-ln old"></i>'.$cmpLabel.'</span>' : '')
-            .($partial ? '<span><i class="ff-ln part"></i>'.($unit === 'hour' ? t('Current hour, still filling') : t('Today, still filling')).'</span>' : '')
-            .'<span class="ff-utc">'.($unit === 'hour' ? t('Per hour, UTC') : t('Per day, UTC')).'</span>';
-        $grid = '';
-        foreach ($ticks as $tick) {
-            $grid .= 'M0,'.round($h - $tick / $max * $h, 1).'H'.$w;
-        }
-        $svg = '<svg viewBox="0 0 '.$w.' '.$h.'" preserveAspectRatio="none"'.self::AH.'><path class="ff-gl" d="'.$grid.'"/>'
-            .($line !== '' ? '<path class="ff-area" d="'.$line.'L'.($x($solid) * 10).','.$h.'L0,'.$h.'Z"/>' : '')
-            .($was !== null ? '<path class="ff-old" d="'.Display::linePath($was, $w, $h, $max).'"/>' : '')
-            .'<path class="ff-cur" d="'.$line.'"/>'
-            .($partial ? '<path class="ff-cur part" d="'.Display::linePath($cur, $w, $h, $max, $solid, $last).'"/>' : '').'</svg>';
-        $ys = '';
-        foreach ($ticks as $tick) {
-            $ys .= '<span style="bottom:'.Display::pct($tick, $max).'%">'.$this->compact($tick).'</span>';
-        }
-        $xs = '';
-        for ($i = $last, $step = (int) ceil(count($cur) / 6); $i >= 0; $i -= $step) {
-            $xs .= '<span style="left:'.$x($i).'%"'.($i === $last ? ' class="end"' : '').'>'.$this->e($days[$i]).'</span>';
-        }
-        $flagHtml = '';
-        $annotations = '';
-        foreach ($flags as $j => $flag) {
-            $flagHtml .= '<span class="ff-flag" style="left:'.$x($flag['i']).'%"'.self::AH.'><b>'.($j + 1).'</b></span>';
-            $annotations .= '<li><b>'.($j + 1).'</b>'.$this->e($days[$flag['i']]).' · '.$this->e($flag['text']).'</li>';
-        }
-        $about = sprintf('%s, %s to %s. Highest %s, lowest %s. Arrow keys read each %s.', $label, $days[0], $days[$last],
-            $this->int(max($cur)), $this->int(min($cur)), $unit);
-        $plot = '<div class="ff-plot" tabindex="0" role="group" aria-label="'.$this->e($about).'" data-chart="'.$this->e(json_encode($data)).'">'
-            .'<div class="ff-canvas"><div class="ff-y"'.self::AH.'>'.$ys.'</div>'.$svg.$flagHtml.'<div class="ff-xs"'.self::AH.'>'.$xs.'</div>'
-            .'<div class="ff-cross" hidden><i></i><i class="old"></i></div><div class="ff-tip" role="status" hidden></div></div></div>';
-        $rows = '';
-        foreach ($cur as $i => $value) {
-            $rows .= '<tr><th scope="row">'.$this->e($days[$i]).($partial && $i === $last ? ' ('.t('partial').')' : '').'</th><td>'.$this->int($value).'</td>'
-                .($was !== null ? '<td>'.$this->int($was[$i] ?? null).'</td><td>'.($partial && $i === $last ? Display::DASH : Display::fmtDelta(Display::delta($value, $was[$i] ?? null))).'</td>' : '').'</tr>';
-        }
-        $table = '<details class="ff-alt"><summary>'.t('Show as table').'</summary><div class="ff-scroll"><table class="ff-t"><thead><tr><th scope="col">'
-            .($unit === 'hour' ? t('Hour') : t('Day')).'</th><th scope="col">'.$label.'</th>'
-            .($was !== null ? '<th scope="col">'.$cmpLabel.'</th><th scope="col">'.t('Change').'</th>' : '').'</tr></thead><tbody>'.$rows.'</tbody></table></div></details>';
-        return '<figure class="ff-chart"><figcaption class="ff-legend">'.$legend.'</figcaption>'.$plot
-            .($annotations !== '' ? '<ol class="ff-anns">'.$annotations.'</ol>' : '').$table.'</figure>';
+        return $this->helper->dash->chart([
+            'name' => $label,
+            'labels' => array_map(static fn (array $r): string => $hourly ? $r['label'] : gmdate('M j', $r['ts']), $series),
+            'values' => $values($series),
+            'marks' => $marks,
+            'format' => $this->int(...),
+            'axis' => $this->compact(...),
+            'caption' => $hourly ? e('Per hour, UTC') : e('Per day, UTC'),
+            'labelHeading' => $hourly ? e('Hour') : e('Day'),
+        ] + ($previous === null ? [] : ['compare' => ['name' => $cmpLabel, 'values' => $values(array_slice($previous, 0, count($series)))]])
+            + ($filling ? ['partial' => $hourly ? e('Current hour, still filling') : e('Today, still filling')] : []));
     }
 
     /** Web vital value in its unit. */
@@ -401,7 +345,7 @@ final class DashHelper extends Base
             'poor' => ['✕', t('Poor')],
             default => ['', t('No data')],
         };
-        return '<span class="ff-rate '.$rating.'"><i'.self::AH.'>'.$mark.'</i>'.($text !== '' ? $text : $word).'</span>';
+        return '<span class="kd-rate '.$rating.'"><i'.self::AH.'>'.$mark.'</i>'.($text !== '' ? $text : $word).'</span>';
     }
 
     public function money(float $amount, string $currency): string

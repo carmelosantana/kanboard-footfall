@@ -50,22 +50,22 @@ $busy = Display::busiest($page['dayHour']['cells']);
 $days = [t('Sunday'), t('Monday'), t('Tuesday'), t('Wednesday'), t('Thursday'), t('Friday'), t('Saturday')];
 $none = t('Nothing recorded for this range and filter.');
 $dig = static function (string $id, string $question, string $answer, string $body, string $view, string $more) use ($d): string {
-    return '<article class="ff-card ff-dig" id="ff-d-'.$id.'"><h3 class="ff-q">'.$question.'</h3><p class="ff-a">'.$answer.'</p>'.$body
-        .$d->nav(['view' => $view], $more.'<i aria-hidden="true"> →</i>', ' class="ff-more"').'</article>';
+    return '<article class="kd-card kd-dig" id="ff-d-'.$id.'"><h3 class="kd-q">'.$question.'</h3><p class="kd-a">'.$answer.'</p>'.$body
+        .$d->nav(['view' => $view], $more.'<i aria-hidden="true"> →</i>', ' class="kd-more"').'</article>';
 };
 ?>
-<div class="ff-verdict">
-    <div class="ff-say">
-        <p class="ff-lede"><strong><?= t('%s visitors', $d->int($t['visitors'])) ?></strong> <?= t('in') ?> <?= $d->e($span) ?><?= $versus ?>.<?= $q->unit === 'hour' && $q->range === '24h' ? ' '.t('The current hour is still filling.') : '' ?></p>
+<div class="kd-verdict">
+    <div class="kd-say">
+        <p class="kd-lede"><strong><?= t('%s visitors', $d->int($t['visitors'])) ?></strong> <?= t('in') ?> <?= $d->e($span) ?><?= $versus ?>.<?= $q->unit === 'hour' && $q->range === '24h' ? ' '.t('The current hour is still filling.') : '' ?></p>
         <?php if ($goal !== null): ?>
-            <p class="ff-lede2"><?= t('Top goal') ?>, <b><?= $d->e($goal['name']) ?></b>: <?= t('%s conversions, %s of visits', $d->int($goal['conversions']), $d->pct($goal['rate'], 1)) ?><?= $compare ? ', '.($goal['rate'] >= $goal['prev_rate'] ? t('up from %s', $d->pct($goal['prev_rate'], 1)) : t('down from %s', $d->pct($goal['prev_rate'], 1))).' '.t('the period before') : '' ?>.</p>
+            <p class="kd-lede2"><?= t('Top goal') ?>, <b><?= $d->e($goal['name']) ?></b>: <?= t('%s conversions, %s of visits', $d->int($goal['conversions']), $d->pct($goal['rate'], 1)) ?><?= $compare ? ', '.($goal['rate'] >= $goal['prev_rate'] ? t('up from %s', $d->pct($goal['prev_rate'], 1)) : t('down from %s', $d->pct($goal['prev_rate'], 1))).' '.t('the period before') : '' ?>.</p>
         <?php endif ?>
         <?php if ($page['movers'] !== []): ?>
-            <div class="ff-why">
-                <span class="ff-fl"><?= t('What moved, against %s', $d->e($before)) ?></span>
+            <div class="kd-why">
+                <span class="kd-fl"><?= t('What moved, against %s', $d->e($before)) ?></span>
                 <ul>
                     <?php foreach ($page['movers'] as $m): ?>
-                        <li><?= $d->nav(['f' => [$m['dim'] => $m['label']]], '<span class="ff-d '.Display::tone($m['delta']['dir']).'">'.($m['abs'] > 0 ? '+' : '−').$d->int(abs($m['abs'])).'</span><span class="ff-lab">'.$d->e($d->label($m['dim'], $m['label'])).'</span><small>'.$d->e($d->dimNames($m['dim'])[1]).'</small>', ' class="ff-mover"') ?></li>
+                        <li><?= $d->nav(['f' => [$m['dim'] => $m['label']]], '<span class="kd-d '.Display::tone($m['delta']['dir']).'">'.($m['abs'] > 0 ? '+' : '−').$d->int(abs($m['abs'])).'</span><span class="kd-lab">'.$d->e($d->label($m['dim'], $m['label'])).'</span><small>'.$d->e($d->dimNames($m['dim'])[1]).'</small>', ' class="kd-mover"') ?></li>
                     <?php endforeach ?>
                 </ul>
             </div>
@@ -76,16 +76,16 @@ $dig = static function (string $id, string $question, string $answer, string $bo
 
 <?= $this->render('Footfall:dash/trend', ['page' => $page]) ?>
 
-<div class="ff-grid ff-g3">
+<div class="kd-grid kd-g3">
     <?php
-    $keys = '<ul class="ff-keys">';
+    $keys = '<ul class="kd-keys">';
     foreach (array_slice($channels, 0, 8) as $i => $row) {
-        $keys .= '<li><i class="ff-sw" style="--c:'.$d->color($i).'"></i><span class="ff-lab">'.$d->e($row['label']).'</span><b>'.round($row['share']).'%</b></li>';
+        $keys .= '<li><i class="kd-sw" style="--c:'.$d->color($i).'"></i><span class="kd-lab">'.$d->e($row['label']).'</span><b>'.round($row['share']).'%</b></li>';
     }
     $keys .= '</ul>';
     echo $dig('acq', t('Where do they come from?'),
         $channels === [] ? $none : '<b>'.$d->e($channels[0]['label']).'</b> '.t('brings %d%% of visitors', round($channels[0]['share'])).($ai !== null && $ai !== $channels[0] ? '; '.t('AI assistants send %d%%', round($ai['share'])) : '').'.',
-        $channels === [] ? '' : $d->shareBar(array_slice($channels, 0, 8), 'channel', t('Channels')).$keys, 'acquisition', t('Channels, referrers, campaigns'));
+        $channels === [] ? '' : $d->shareBar($channels, 'channel', e('Channels')).$keys, 'acquisition', t('Channels, referrers, campaigns'));
 
     $top = $T['path'][0] ?? null;
     $exit = $T['exit'][0] ?? null;
@@ -99,7 +99,7 @@ $dig = static function (string $id, string $question, string $answer, string $bo
 
     $goalList = '<ul class="ff-goals">';
     foreach ($page['goals'] as $g) {
-        $goalList .= '<li><span class="ff-lab">'.$d->e($g['name']).'</span><b>'.$d->pct($g['rate'], 1).'</b>'.($compare ? $d->ptBadge($g['rate'], $g['prev_rate']) : '').'</li>';
+        $goalList .= '<li><span class="kd-lab">'.$d->e($g['name']).'</span><b>'.$d->pct($g['rate'], 1).'</b>'.($compare ? $d->ptBadge($g['rate'], $g['prev_rate']) : '').'</li>';
     }
     $goalList .= '</ul>';
     $money = [];
@@ -108,7 +108,7 @@ $dig = static function (string $id, string $question, string $answer, string $bo
     }
     echo $dig('out', t('Did it work?'),
         $page['goals'] === [] ? t('No goals yet. Add one in the site settings.') : ($compare ? '<b>'.t('%d of %d', $better, count($page['goals'])).'</b> '.t('goals convert better than before.') : '<b>'.count($page['goals']).'</b> '.t('goals are tracked.')),
-        $goalList.($money !== [] ? '<p class="ff-foot">'.t('Revenue').': <b>'.$d->e(implode(' + ', $money)).'</b></p>' : ''), 'outcomes', t('Goals, funnels, events'));
+        $goalList.($money !== [] ? '<p class="kd-foot">'.t('Revenue').': <b>'.$d->e(implode(' + ', $money)).'</b></p>' : ''), 'outcomes', t('Goals, funnels, events'));
 
     $chips = '<ul class="ff-chips">';
     foreach ($vitals as $metric => $rating) {

@@ -37,9 +37,9 @@ final class ShareTest extends FootfallTestCase
         $this->assertSame('noindex, nofollow', $headers['X-Robots-Tag'] ?? null);
         $this->assertSame('no-referrer', $headers['Referrer-Policy'] ?? null);
 
-        // The wrapper must not take a component's class: .ff-share is the 12px share-of-total bar.
+        // The wrapper must not take a component's class: .kd-share is the 12px share-of-total bar.
         $this->assertStringContainsString('<div class="ff-shared">', $html);
-        $this->assertStringNotContainsString('<div class="ff-share">', $html);
+        $this->assertStringNotContainsString('<div class="kd-share">', $html);
     }
 
     public function testASharedPageWithoutDataShowsNoSetupOrAppKey(): void

@@ -5,7 +5,7 @@
     <form method="post" action="<?= $this->url->href('FootfallSiteController', 'toggle', $siteRoute) ?>">
         <?= $this->form->csrf() ?>
         <input type="hidden" name="enabled" value="<?= (int) $site['enabled'] === 1 ? 0 : 1 ?>">
-        <button class="ff-btn" type="submit"><?= (int) $site['enabled'] === 1 ? t('Pause') : t('Resume') ?></button>
+        <button class="kd-btn" type="submit"><?= (int) $site['enabled'] === 1 ? t('Pause') : t('Resume') ?></button>
     </form>
     <?= $this->modal->small('trash', t('Remove site'), 'FootfallSiteController', 'confirm', $siteRoute) ?>
 </div>

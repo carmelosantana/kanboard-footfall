@@ -3,7 +3,7 @@
 $e = fn ($value): string => $this->text->e((string) $value);
 $href = fn (string $action): string => $this->url->href('FootfallSiteController', $action, $route);
 $remove = fn (string $action, string $field, int $id): string => '<form method="post" action="'.$href($action).'" class="ff-inline">'
-    .$this->form->csrf().'<input type="hidden" name="'.$field.'" value="'.$id.'"><button type="submit" class="ff-btn ff-quiet">'.t('Remove').'</button></form>';
+    .$this->form->csrf().'<input type="hidden" name="'.$field.'" value="'.$id.'"><button type="submit" class="kd-btn ff-quiet">'.t('Remove').'</button></form>';
 $isApp = ($site['kind'] ?? 'web') === 'app';
 $switches = [
     'heatmaps' => [t('Heatmaps'), t('Count clicks per element and how far people scroll. No recording, nothing per person. The tag gains data-heatmaps: copy it again from Setup.')],
@@ -12,17 +12,17 @@ $switches = [
     'report_weekly' => [t('Weekly email'), t('Send the project managers a short summary every Monday.')],
 ];
 ?>
-<section class="ff ff-settings" id="footfall">
-    <header class="ff-head">
+<section class="kd ff-settings" id="footfall">
+    <header class="kd-head">
         <div>
             <h2><?= t('Site settings') ?> · <?= $e($site['name']) ?></h2>
-            <p class="ff-sub"><?= $this->url->link(t('Back to analytics'), 'FootfallController', 'show', $route) ?></p>
+            <p class="kd-sub"><?= $this->url->link(t('Back to analytics'), 'FootfallController', 'show', $route) ?></p>
         </div>
     </header>
 
-    <div class="ff-grid ff-g2">
-        <article class="ff-card" id="ff-set-tracking">
-            <header class="ff-ch"><h3><?= t('Tracking') ?></h3></header>
+    <div class="kd-grid kd-g2">
+        <article class="kd-card" id="ff-set-tracking">
+            <header class="kd-ch"><h3><?= t('Tracking') ?></h3></header>
             <form method="post" action="<?= $href('options') ?>" class="ff-form">
                 <?= $this->form->csrf() ?>
                 <?php foreach ($switches as $name => [$label, $help]): ?>
@@ -40,9 +40,9 @@ $switches = [
             </form>
         </article>
 
-        <article class="ff-card" id="ff-set-share">
-            <header class="ff-ch"><h3><?= t('Sharing and API') ?></h3></header>
-            <dl class="ff-dl">
+        <article class="kd-card" id="ff-set-share">
+            <header class="kd-ch"><h3><?= t('Sharing and API') ?></h3></header>
+            <dl class="kd-dl">
                 <dt><?= t('Website ID') ?></dt><dd><code><?= $e($site['uuid'] ?? '') ?></code></dd>
                 <dt><?= t('Umami-compatible API') ?></dt><dd><code><?= $e($apiUrl) ?></code></dd>
             </dl>
@@ -57,15 +57,15 @@ $switches = [
                 <?= $this->form->csrf() ?>
                 <?php if (($site['share_hash'] ?? '') !== ''): ?>
                     <p><?= t('A share link is active. Anyone holding it can read this site\'s numbers, without signing in.') ?></p>
-                    <input type="hidden" name="on" value="1"><button type="submit" class="ff-btn"><?= t('Replace the link') ?></button>
+                    <input type="hidden" name="on" value="1"><button type="submit" class="kd-btn"><?= t('Replace the link') ?></button>
                 <?php else: ?>
                     <p><?= t('No share link. Make one to let someone read this site\'s numbers without a Kanboard account.') ?></p>
-                    <input type="hidden" name="on" value="1"><button type="submit" class="ff-btn"><?= t('Make a share link') ?></button>
+                    <input type="hidden" name="on" value="1"><button type="submit" class="kd-btn"><?= t('Make a share link') ?></button>
                 <?php endif ?>
             </form>
             <?php if (($site['share_hash'] ?? '') !== ''): ?>
                 <form method="post" action="<?= $href('share') ?>" class="ff-inline">
-                    <?= $this->form->csrf() ?><input type="hidden" name="on" value="0"><button type="submit" class="ff-btn ff-quiet"><?= t('Turn sharing off') ?></button>
+                    <?= $this->form->csrf() ?><input type="hidden" name="on" value="0"><button type="submit" class="kd-btn ff-quiet"><?= t('Turn sharing off') ?></button>
                 </form>
             <?php endif ?>
             <?php if ($isApp): ?>
@@ -76,17 +76,17 @@ $switches = [
                 <p><code id="footfall-app-key"><?= $e($revealed['app_key'] ?? $site['app_key'] ?? '') ?></code></p>
                 <p><small><?= t('Apps send events to %s with this key in the App-Key header. It ships inside the app, so treat it as public.', $apiUrl.'/app') ?></small></p>
                 <form method="post" action="<?= $href('appKey') ?>" class="ff-inline">
-                    <?= $this->form->csrf() ?><button type="submit" class="ff-btn"><?= t('Make a new key') ?></button>
+                    <?= $this->form->csrf() ?><button type="submit" class="kd-btn"><?= t('Make a new key') ?></button>
                 </form>
             <?php endif ?>
         </article>
 
-        <article class="ff-card" id="ff-set-goals">
-            <header class="ff-ch"><h3><?= t('Goals') ?> <small><?= count($goals) ?>/20</small></h3></header>
+        <article class="kd-card" id="ff-set-goals">
+            <header class="kd-ch"><h3><?= t('Goals') ?> <small><?= count($goals) ?>/20</small></h3></header>
             <?php if ($goals === []): ?>
                 <p class="ff-muted"><?= t('A goal counts the visits that reach a page or send an event.') ?></p>
             <?php else: ?>
-                <table class="ff-t"><tbody>
+                <table class="kd-t"><tbody>
                 <?php foreach ($goals as $goal): ?>
                     <tr><th scope="row"><?= $e($goal['name']) ?></th>
                         <td><?= $goal['kind'] === 'event' ? t('Event') : t('Page') ?> <code><?= $e($goal['pattern']) ?></code></td>
@@ -103,15 +103,15 @@ $switches = [
             </form>
         </article>
 
-        <article class="ff-card" id="ff-set-funnels">
-            <header class="ff-ch"><h3><?= t('Funnels') ?> <small><?= count($funnels) ?>/10</small></h3></header>
+        <article class="kd-card" id="ff-set-funnels">
+            <header class="kd-ch"><h3><?= t('Funnels') ?> <small><?= count($funnels) ?>/10</small></h3></header>
             <?php if ($funnels === []): ?>
                 <p class="ff-muted"><?= t('A funnel follows 2 to 5 pages or events in order, within one visit.') ?></p>
             <?php else: ?>
-                <table class="ff-t"><tbody>
+                <table class="kd-t"><tbody>
                 <?php foreach ($funnels as $funnel): ?>
                     <tr><th scope="row"><?= $e($funnel['name']) ?></th>
-                        <td class="ff-steps"><?= implode(' → ', array_map(fn (array $step): string => ($step[0] === 'event' ? 'event:' : '').$e($step[1]), $funnel['steps'])) ?></td>
+                        <td class="kd-steps"><?= implode(' → ', array_map(fn (array $step): string => ($step[0] === 'event' ? 'event:' : '').$e($step[1]), $funnel['steps'])) ?></td>
                         <td><?= $remove('funnelRemove', 'funnel_id', $funnel['id']) ?></td></tr>
                 <?php endforeach ?>
                 </tbody></table>
@@ -127,12 +127,12 @@ $switches = [
             </form>
         </article>
 
-        <article class="ff-card" id="ff-set-notes">
-            <header class="ff-ch"><h3><?= t('Chart notes') ?></h3></header>
+        <article class="kd-card" id="ff-set-notes">
+            <header class="kd-ch"><h3><?= t('Chart notes') ?></h3></header>
             <?php if ($notes === []): ?>
                 <p class="ff-muted"><?= t('Mark a launch, a campaign or an outage. Notes show as numbered flags on the daily chart.') ?></p>
             <?php else: ?>
-                <table class="ff-t"><tbody>
+                <table class="kd-t"><tbody>
                 <?php foreach (array_reverse($notes) as $note): ?>
                     <tr><th scope="row"><?= $e(substr((string) $note['day'], 0, 4).'-'.substr((string) $note['day'], 4, 2).'-'.substr((string) $note['day'], 6, 2)) ?> · <?= $e($note['text']) ?></th>
                         <td><?= $remove('noteRemove', 'note_id', $note['id']) ?></td></tr>

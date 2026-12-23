@@ -18,7 +18,7 @@ manager turns them on for a site.
 
 Extract the Footfall folder into `plugins/Footfall` on Kanboard 1.2.47 or later with PHP 8.4 or later. Open
 Kanboard once to create the tables (SQLite, MariaDB or PostgreSQL). Set **Application URL** in Settings →
-Application settings: the script tag is built from it. Harbor 2.6 or later is optional and adds the kit styling.
+Application settings: the script tag is built from it. Harbor 2.10 or later is required: it draws the charts and lays out the pages.
 Foreman 1.0 or later is optional and runs the housekeeping on schedule. McpServer 0.7 or later is optional and
 gives agents the [MCP tools](#mcp-tools) below.
 

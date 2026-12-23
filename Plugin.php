@@ -99,10 +99,13 @@ final class Plugin extends Base
         $this->hook->on('template:dashboard:page-header:menu', ['template' => 'Footfall:dash/menu']);
         $this->hook->on('kit:modules', static fn (string $controller, ?string $plugin): array =>
             match ([$controller, $plugin]) {
-                ['FootfallController', 'Footfall'], ['FootfallGlobalController', 'Footfall'] => ['charts', 'ops'],
+                ['FootfallController', 'Footfall'], ['FootfallGlobalController', 'Footfall'], ['FootfallShareController', 'Footfall'],
+                ['FootfallSiteController', 'Footfall'], ['FootfallReplayController', 'Footfall'] => ['dash'],
                 ['FootfallGeoController', 'Footfall'] => ['settings'],
                 default => [],
             });
+        // After Harbor's own listener (0), so its kit's stylesheet comes first whatever order the plugins load in.
+        $this->dispatcher->addListener('app.bootstrap', $this->loadAssets(...), -10);
     }
 
     /**
@@ -160,7 +163,7 @@ final class Plugin extends Base
         ];
     }
 
-    public function onStartup()
+    private function loadAssets(): void
     {
         if (strcasecmp((string) $this->router->getPlugin(), 'Footfall') === 0) {
             $this->hook->on('template:layout:css', ['template' => 'plugins/Footfall/Assets/css/footfall.css']);

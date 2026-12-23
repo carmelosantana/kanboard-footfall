@@ -7,6 +7,7 @@ use Kanboard\Core\Plugin\SchemaHandler;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Footfall\Model\Sites;
 use Kanboard\Plugin\Footfall\Plugin;
+use Kanboard\Plugin\Footfall\Test\Support\DashStub;
 use KanboardTests\units\Base;
 
 abstract class FootfallTestCase extends Base
@@ -21,6 +22,9 @@ abstract class FootfallTestCase extends Base
         $this->container['footfallGeoDir'] = fn (): string => $this->geoFixtureDir().'/geo';
         (new SchemaHandler($this->container))->loadSchema('Footfall');
         $this->sites = $this->container['footfallSites'];
+        // Harbor is required, but this suite runs without it.
+        $this->container['helper']->register('dash', DashStub::class);
+        DashStub::$charts = [];
     }
 
     protected function initializePlugin(): void

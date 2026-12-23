@@ -6,6 +6,7 @@ use Kanboard\Core\Http\Response;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Footfall\Controller\FootfallController;
 use Kanboard\Plugin\Footfall\Controller\FootfallSiteController;
+use Kanboard\Plugin\Footfall\Test\Support\DashStub;
 
 final class TemplateTest extends FootfallTestCase
 {
@@ -71,7 +72,7 @@ final class TemplateTest extends FootfallTestCase
             $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'range' => 'bogus', 'view' => $view]);
             $page->show();
             $all .= $html;
-            $withoutCharts = preg_replace('~<svg (?:class="ff-(?:spark|sil)" )?viewBox="[^"]*"[^>]*>.*?</svg>~s', '', $html);
+            $withoutCharts = preg_replace('~<svg (?:class="(?:kd-spark|ff-sil)" )?viewBox="[^"]*"[^>]*>.*?</svg>~s', '', $html);
             $this->assertDoesNotMatchRegularExpression('~<(?:script|img|svg|b>bold)\b~', $withoutCharts, $view);
         }
         foreach ([$name, $path, $source, $event] as $hostile) {
@@ -80,11 +81,10 @@ final class TemplateTest extends FootfallTestCase
         }
         $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'range' => 'bogus']);
         $page->show();
-        $this->assertSame(1, substr_count($html, '<svg viewBox='));
-        $this->assertSame(1, preg_match('~<div class="ff-canvas">.*?(<svg viewBox="0 0 1000 300".*?</svg>)~s', $html, $chart));
-        $this->assertSame(4, substr_count($chart[1], '<path '), 'Grid, area, line and today still filling; no comparison was asked for.');
-        $this->assertStringNotContainsString('class="ff-old"', $chart[1]);
-        $this->assertStringContainsString('<span class="ff-lab">Desktop</span>', $all);
+        $this->assertSame(1, substr_count($html, '<figure class="kd-chart">'));
+        $this->assertArrayNotHasKey('compare', end(DashStub::$charts), 'No comparison was asked for.');
+        $this->assertArrayHasKey('partial', end(DashStub::$charts), 'Today is still filling.');
+        $this->assertStringContainsString('<span class="kd-lab">Desktop</span>', $all);
         $this->assertMatchesRegularExpression('~tab%5Btech%5D=browser">Browsers</a>~', $all, 'Browsers is a tab because Firefox rows exist.');
         $this->assertMatchesRegularExpression('~<h[12][^>]*>[^<]*&lt;b&gt;bold&lt;/b&gt;~', $html);
         $this->assertStringContainsString('x:y', $all);
@@ -184,21 +184,48 @@ final class TemplateTest extends FootfallTestCase
         }
     }
 
-    public function testTodayIsDrawnAsStillFillingOnADailyChart(): void
+    /** The chart itself is Harbor's; Footfall names the series, says what is still filling and places the notes. */
+    public function testTheTrendIsHandedToHarborsChart(): void
     {
         $dash = $this->container['helper']->footfallDash;
         $today = 86400 * 20000;
         $series = [
-            ['ts' => $today - 86400, 'label' => 'y', 'views' => 40, 'visitors' => 30],
+            ['ts' => $today - 86400, 'label' => 'y', 'views' => 40, 'visitors' => 3000],
             ['ts' => $today, 'label' => 't', 'views' => 2, 'visitors' => 1],
         ];
-        $chart = $dash->chart($series, null, 'visitors', 'Visitors', 'day', [], 'Before', $today + 600);
-        $this->assertStringContainsString('Today, still filling', $chart);
-        $this->assertStringContainsString('(partial)', $chart);
-        $cmp = $dash->chart($series, [['visitors' => 5], ['visitors' => 30]], 'visitors', 'Visitors', 'day', [], 'Before', $today + 600);
-        $this->assertStringNotContainsString('−97%', $cmp, 'A day still filling is not compared.');
-        $this->assertStringContainsString('+500%', $cmp);
-        $done = $dash->chart($series, null, 'visitors', 'Visitors', 'day', [], 'Before', $today + 86400);
-        $this->assertStringNotContainsString('(partial)', $done);
+        $notes = [['day' => (int) gmdate('Ymd', $today - 86400), 'text' => 'Launch <b>'], ['day' => 20200101, 'text' => 'Long ago']];
+        $html = $dash->chart($series, null, 'visitors', "Visitors & 'friends'", 'day', $notes, 'Before', $today + 600);
+        $this->assertStringContainsString('Visitors &amp; &#039;friends&#039;', $html, 'Escaped once, by the kit.');
+        $chart = DashStub::$charts[0];
+        $this->assertSame([3000, 1], $chart['values']);
+        $this->assertSame([gmdate('M j', $today - 86400), gmdate('M j', $today)], $chart['labels']);
+        $this->assertSame('Today, still filling', $chart['partial']);
+        $this->assertSame([['at' => 0, 'text' => 'Launch <b>']], $chart['marks']);
+        $this->assertSame(['Per day, UTC', 'Day'], [$chart['caption'], $chart['labelHeading']]);
+        $this->assertSame(['3,000', '3k'], [$chart['format'](3000), $chart['axis'](3000)]);
+
+        $dash->chart($series, [['visitors' => 5], ['visitors' => 30], ['visitors' => 9]], 'visitors', 'Visitors', 'day', [], 'Before', $today + 86400);
+        $this->assertSame(['name' => 'Before', 'values' => [5, 30]], DashStub::$charts[1]['compare']);
+        $this->assertArrayNotHasKey('partial', DashStub::$charts[1], 'The day is over.');
+
+        $dash->chart($series, null, 'views', 'Page views', 'hour', $notes, 'Before', $today + 600);
+        $chart = DashStub::$charts[2];
+        $this->assertSame([['y', 't'], [40, 2], [], 'Current hour, still filling', 'Per hour, UTC', 'Hour'],
+            [$chart['labels'], $chart['values'], $chart['marks'], $chart['partial'], $chart['caption'], $chart['labelHeading']]);
+    }
+
+    public function testChartNamesInTheCompareOptionAreNotEscapedTwice(): void
+    {
+        $project = $this->project();
+        $site = $this->sites->create($project, 'Shop', 'shop.example', time());
+        $this->pageView($site, time());
+        $html = '';
+        $this->container['response'] = $this->getMockBuilder(Response::class)->setConstructorArgs([$this->container])->onlyMethods(['html'])->getMock();
+        $this->container['response']->method('html')->willReturnCallback(static function (string $body) use (&$html): void { $html = $body; });
+        $_SESSION['user'] = ['id' => 1, 'username' => 'admin', 'role' => Role::APP_ADMIN];
+        $this->pageRequest(['project_id' => $project, 'site_id' => $site, 'range' => '7d', 'compare' => 'yoy']);
+        (new FootfallController($this->container))->show();
+        $this->assertSame('Year ago', end(DashStub::$charts)['compare']['name']);
+        $this->assertStringNotContainsString('&amp;amp;', $html);
     }
 }
