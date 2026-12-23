@@ -16,24 +16,24 @@ $views = ['brief' => t('Brief'), 'acquisition' => t('Acquisition'), 'content' =>
     default => ['waiting', t('Waiting for the first hit')],
 };
 ?>
-<section class="ff" id="footfall" data-live="<?= $liveUrl ?>">
+<section class="kd" id="footfall" data-live="<?= $liveUrl ?>">
     <?php if (count($rail) > 1): ?>
-        <nav class="ff-sites" id="ff-sites" aria-label="<?= t('Sites') ?>">
+        <nav class="kd-sites" id="ff-sites" aria-label="<?= t('Sites') ?>">
             <?php foreach ($rail as $item): ?>
-                <a class="ff-site" href="<?= $siteLinks[$item['id']] ?>"<?= $item['id'] === (int) $site['id'] ? ' aria-current="page"' : '' ?>>
-                    <span class="ff-sn"><?= $d->e($item['name']) ?></span>
-                    <span class="ff-sv"><b><?= $d->int($item['visitors']) ?></b> <?= t('in 24h') ?> <?= $d->badge(Display::delta($item['visitors'], $item['previous'])) ?></span>
+                <a class="kd-site" href="<?= $siteLinks[$item['id']] ?>"<?= $item['id'] === (int) $site['id'] ? ' aria-current="page"' : '' ?>>
+                    <span class="kd-sn"><?= $d->e($item['name']) ?></span>
+                    <span class="kd-sv"><b><?= $d->int($item['visitors']) ?></b> <?= t('in 24h') ?> <?= $d->badge(Display::delta($item['visitors'], $item['previous'])) ?></span>
                     <?= $d->spark($item['spark']) ?>
                 </a>
             <?php endforeach ?>
         </nav>
     <?php endif ?>
 
-    <header class="ff-head">
+    <header class="kd-head">
         <div>
             <h2><?= $d->e($site['name']) ?></h2>
-            <p class="ff-sub">
-                <span class="ff-state" data-state="<?= $pill ?>"><?= $pillText ?></span>
+            <p class="kd-sub">
+                <span class="kd-state" data-state="<?= $pill ?>"><?= $pillText ?></span>
                 <?php if (($site['kind'] ?? 'web') === 'app'): ?>
                     <?= t('App') ?><?php if (empty($shared)): ?> · <code><?= $d->e($site['app_key']) ?></code><?php endif ?>
                 <?php else: ?>
@@ -45,13 +45,13 @@ $views = ['brief' => t('Brief'), 'acquisition' => t('Acquisition'), 'content' =>
             </p>
         </div>
         <?php if ($hasData): ?>
-            <div class="ff-ctl">
-                <nav class="ff-seg" id="ff-range" aria-label="<?= t('Date range') ?>">
+            <div class="kd-ctl">
+                <nav class="kd-seg" id="ff-range" aria-label="<?= t('Date range') ?>">
                     <?php foreach (['24h', '7d', '30d', '90d'] as $range): ?>
                         <?= $d->nav(['range' => $range, 'from' => null, 'to' => null], $range, $q->range === $range ? ' aria-current="true"' : '') ?>
                     <?php endforeach ?>
                 </nav>
-                <nav class="ff-seg" id="ff-compare" aria-label="<?= t('Compare with') ?>">
+                <nav class="kd-seg" id="ff-compare" aria-label="<?= t('Compare with') ?>">
                     <?php foreach (['' => t('No compare'), 'prev' => t('Previous'), 'yoy' => t('Year ago')] as $mode => $text): ?>
                         <?= $d->nav(['compare' => $mode === '' ? null : $mode], $text, $q->compare === $mode ? ' aria-current="true"' : '') ?>
                     <?php endforeach ?>
@@ -61,9 +61,9 @@ $views = ['brief' => t('Brief'), 'acquisition' => t('Acquisition'), 'content' =>
                         <input type="hidden" name="<?= $d->e($name) ?>" value="<?= $d->e($value) ?>">
                     <?php endforeach ?>
                     <input type="hidden" name="range" value="custom">
-                    <label><span class="ff-vh"><?= t('From') ?></span><input type="date" name="from" value="<?= $d->e(gmdate('Y-m-d', $q->start)) ?>" max="<?= gmdate('Y-m-d') ?>"></label>
-                    <label><span class="ff-vh"><?= t('To') ?></span><input type="date" name="to" value="<?= $d->e(gmdate('Y-m-d', $q->end)) ?>" max="<?= gmdate('Y-m-d') ?>"></label>
-                    <button class="ff-btn" type="submit"><?= t('Apply') ?></button>
+                    <label><span class="kd-vh"><?= t('From') ?></span><input type="date" name="from" value="<?= $d->e(gmdate('Y-m-d', $q->start)) ?>" max="<?= gmdate('Y-m-d') ?>"></label>
+                    <label><span class="kd-vh"><?= t('To') ?></span><input type="date" name="to" value="<?= $d->e(gmdate('Y-m-d', $q->end)) ?>" max="<?= gmdate('Y-m-d') ?>"></label>
+                    <button class="kd-btn" type="submit"><?= t('Apply') ?></button>
                 </form>
             </div>
         <?php endif ?>
@@ -84,27 +84,27 @@ $views = ['brief' => t('Brief'), 'acquisition' => t('Acquisition'), 'content' =>
         <?= $this->render('Footfall:dash/empty', ['site' => $site, 'arrival' => $arrival, 'shared' => $shared ?? false]) ?>
     <?php else: ?>
         <?php if (!$page['app']): ?>
-            <nav class="ff-chapters" id="ff-chapters" aria-label="<?= t('Analytics sections') ?>">
+            <nav class="kd-chapters" id="ff-chapters" aria-label="<?= t('Analytics sections') ?>">
                 <?php foreach ($views as $view => $text): ?>
                     <?= $d->nav(['view' => $view === 'brief' ? null : $view], $text, $s['view'] === $view ? ' aria-current="page"' : '') ?>
                 <?php endforeach ?>
             </nav>
         <?php endif ?>
         <?php if ($q->filters !== []): ?>
-            <div class="ff-filters" id="ff-filters">
-                <span class="ff-fl"><?= t('Showing only') ?></span>
+            <div class="kd-filters" id="ff-filters">
+                <span class="kd-fl"><?= t('Showing only') ?></span>
                 <?php foreach ($q->filters as $dim => $value): ?>
-                    <?= $d->nav(['f' => [$dim => null]], $d->e($d->dimNames($dim)[1]).': '.$d->e($d->label($dim, $value === '' ? ($dim === 'source' ? '(direct)' : '') : $value)).'<i aria-hidden="true">×</i><span class="ff-vh"> ('.t('remove filter').')</span>', ' class="ff-chip"') ?>
+                    <?= $d->nav(['f' => [$dim => null]], $d->e($d->dimNames($dim)[1]).': '.$d->e($d->label($dim, $value === '' ? ($dim === 'source' ? '(direct)' : '') : $value)).'<i aria-hidden="true">×</i><span class="kd-vh"> ('.t('remove filter').')</span>', ' class="kd-chip"') ?>
                 <?php endforeach ?>
                 <?php if (count($q->filters) > 1): ?>
-                    <?= $d->nav(['f' => null], t('Clear all'), ' class="ff-clear"') ?>
+                    <?= $d->nav(['f' => null], t('Clear all'), ' class="kd-clear"') ?>
                 <?php endif ?>
             </div>
         <?php endif ?>
         <section class="ff-view" aria-label="<?= $page['app'] ? t('App overview') : $views[$s['view']] ?>">
             <?= $this->render('Footfall:dash/'.($page['app'] ? 'app' : $s['view']), ['page' => $page, 'site' => $site, 'canManage' => $canManage ?? false, 'siteRoute' => $siteRoute ?? [], 'shared' => $shared ?? false]) ?>
         </section>
-        <details class="ff-notes">
+        <details class="kd-notes">
             <summary><?= t('How these numbers are counted') ?></summary>
             <dl>
                 <dt><?= t('Visitors') ?></dt><dd><?= t('Distinct visitors per UTC day, added up over the range. Footfall keeps no cookie and no identifier that lasts beyond a day, so one person on two days counts twice. Umami counts them once a month, so its number is lower.') ?></dd>
@@ -118,13 +118,13 @@ $views = ['brief' => t('Brief'), 'acquisition' => t('Acquisition'), 'content' =>
             <p><?= t('All days and hours are UTC.') ?></p>
         </details>
         <?php if (empty($shared)): ?>
-            <details class="ff-notes">
+            <details class="kd-notes">
                 <summary><?= t('Setup') ?></summary>
                 <?= $this->render('Footfall:analytics/setup', ['site' => $site]) ?>
             </details>
         <?php endif ?>
         <?php if ($attribution !== []): ?>
-            <p class="ff-foot"><a href="<?= $d->e($attribution['url']) ?>"><?= $d->e($attribution['text']) ?></a></p>
+            <p class="kd-foot"><a href="<?= $d->e($attribution['url']) ?>"><?= $d->e($attribution['text']) ?></a></p>
         <?php endif ?>
     <?php endif ?>
 </section>

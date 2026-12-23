@@ -5,10 +5,10 @@ use Kanboard\Plugin\Footfall\Model\Display;
 $d = $this->footfallDash;
 $names = ['lcp' => 'Largest Contentful Paint', 'inp' => 'Interaction to Next Paint', 'cls' => 'Cumulative Layout Shift', 'fcp' => 'First Contentful Paint', 'ttfb' => 'Time to First Byte'];
 ?>
-<div class="ff-grid">
+<div class="kd-grid">
     <?php ob_start() ?>
     <?php if ($page['vitals'] === []): ?>
-        <p class="ff-none"><?= t('No web vitals in this range. The tag sends them once per page view, from browsers that support them.') ?></p>
+        <p class="kd-none"><?= t('No web vitals in this range. The tag sends them once per page view, from browsers that support them.') ?></p>
     <?php else: ?>
         <ul class="ff-vitals">
             <?php foreach ($page['vitals'] as $metric => $v): ?>
@@ -20,7 +20,7 @@ $names = ['lcp' => 'Largest Contentful Paint', 'inp' => 'Interaction to Next Pai
                 ?>
                 <li class="ff-vital">
                     <p class="ff-vn"><abbr title="<?= $names[$metric] ?>"><?= strtoupper($metric) ?></abbr><?= $d->rate($rating) ?></p>
-                    <p class="ff-kv"><?= $f((float) $v['p75']) ?></p>
+                    <p class="kd-kv"><?= $f((float) $v['p75']) ?></p>
                     <div class="ff-vt" role="img" aria-label="<?= $d->e(t('%s at the 75th percentile is %s: good up to %s, poor above %s', strtoupper($metric), $f((float) $v['p75']), $f($good), $f($poor))) ?>">
                         <i style="width:<?= $track['good'] ?>%"></i><i style="width:<?= round($track['poor'] - $track['good'], 1) ?>%"></i><i></i><b style="left:<?= $track['at'] ?>%"></b>
                     </div>

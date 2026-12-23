@@ -4,7 +4,7 @@
 $d = $this->footfallDash;
 $length = max(0, (int) $recording['last_at'] - (int) $recording['started_at']);
 ?>
-<section class="ff ff-watch" id="footfall">
+<section class="kd ff-watch" id="footfall">
     <p><a href="<?= $backUrl ?>">← <?= t('Experience') ?></a></p>
     <h2><?= t('Session replay') ?> <small><?= $this->text->e($site['name']) ?></small></h2>
     <div class="ff-player">

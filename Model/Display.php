@@ -3,7 +3,7 @@
 namespace Kanboard\Plugin\Footfall\Model;
 
 /**
- * The arithmetic behind the dashboard: deltas, axis ticks, SVG paths, movers, shares and the verdict. Pure
+ * The arithmetic behind the dashboard: deltas, movers, shares and the verdict. Pure
  * functions, so the templates stay plain and every number on the page is testable.
  */
 final class Display
@@ -49,50 +49,6 @@ final class Display
         }
         $pts = round($cur - $prev, 1);
         return ['dir' => $pts > 0 ? 'up' : ($pts < 0 ? 'down' : 'flat'), 'pts' => $pts];
-    }
-
-    /** Round axis steps (1, 2, 2.5 or 5 × 10ⁿ) that reach at least $max. */
-    public static function niceTicks(int|float $max, int $count = 4): array
-    {
-        if ($max <= 0) {
-            return ['max' => 1, 'ticks' => [0, 1]];
-        }
-        $raw = $max / $count;
-        $mag = 10 ** floor(log10($raw));
-        $n = $raw / $mag;
-        $step = ($n <= 1 ? 1 : ($n <= 2 ? 2 : ($n <= 2.5 ? 2.5 : ($n <= 5 ? 5 : 10)))) * $mag;
-        $top = ceil($max / $step - 1e-9) * $step;
-        $ticks = [];
-        for ($v = 0; $v <= $top + $step / 2; $v += $step) {
-            $ticks[] = self::clean(round($v, 6));
-        }
-        return ['max' => end($ticks), 'ticks' => $ticks];
-    }
-
-    /** SVG path for values[from..to]; x spans the whole series so segments line up. Nulls break the line. */
-    public static function linePath(array $values, int $w, int $h, int|float $max, int $from = 0, ?int $to = null): string
-    {
-        $values = array_values($values);
-        $n = count($values);
-        if ($n === 0) {
-            return '';
-        }
-        $y = static fn (int|float $v): string => self::num($h - ($max > 0 ? $v / $max : 0) * $h);
-        if ($n === 1) {
-            return $values[0] === null ? '' : 'M0,'.$y($values[0]).'L'.$w.','.$y($values[0]);
-        }
-        $to ??= $n - 1;
-        $d = '';
-        $pen = false;
-        for ($i = $from; $i <= $to; ++$i) {
-            if ($values[$i] === null) {
-                $pen = false;
-                continue;
-            }
-            $d .= ($pen ? 'L' : 'M').self::num($i / ($n - 1) * $w).','.$y($values[$i]);
-            $pen = true;
-        }
-        return $d;
     }
 
     /**
@@ -182,16 +138,5 @@ final class Display
     public static function pct(int|float $part, int|float $whole): float
     {
         return $whole > 0 ? round(100 * $part / $whole, 1) : 0.0;
-    }
-
-    private static function num(float $v): string
-    {
-        $v = round($v, 1);
-        return $v == (int) $v ? (string) (int) $v : (string) $v;
-    }
-
-    private static function clean(float $v): int|float
-    {
-        return $v == (int) $v ? (int) $v : $v;
     }
 }

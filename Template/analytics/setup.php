@@ -2,7 +2,7 @@
 <?php $base = rtrim(trim($this->app->config('application_url')), '/'); ?>
 <?php if (($site['kind'] ?? 'web') === 'app'): ?>
     <?php $endpoint = $base === '' ? '/footfall/api/app' : $base.'/footfall/api/app'; ?>
-    <dl class="ff-dl">
+    <dl class="kd-dl">
         <dt><?= t('Endpoint') ?></dt><dd><code><?= $this->footfall->text($endpoint) ?></code></dd>
         <dt><?= t('App key') ?></dt><dd><code><?= $this->footfall->text($site['app_key']) ?></code></dd>
     </dl>

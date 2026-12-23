@@ -22,22 +22,6 @@ final class DisplayTest extends TestCase
         $this->assertSame(['dir' => 'down', 'pts' => -0.7], Display::pointDelta(21.6, 22.3));
     }
 
-    public function testNiceTicksReachTheMaximumInRoundSteps(): void
-    {
-        $this->assertSame(['max' => 800, 'ticks' => [0, 200, 400, 600, 800]], Display::niceTicks(610));
-        $this->assertSame(['max' => 1, 'ticks' => [0, 1]], Display::niceTicks(0));
-        $this->assertSame([0, 2.5, 5, 7.5, 10], Display::niceTicks(9)['ticks']);
-    }
-
-    public function testLinePathSpansTheSeriesAndBreaksOnGaps(): void
-    {
-        $this->assertSame('M0,100L50,50L100,0', Display::linePath([0, 5, 10], 100, 100, 10));
-        $this->assertSame('M0,50L100,50', Display::linePath([5], 100, 100, 10));
-        $this->assertSame('M0,100M100,0', Display::linePath([0, null, 10], 100, 100, 10));
-        $this->assertSame('M50,50L100,0', Display::linePath([0, 5, 10], 100, 100, 10, 1, 2));
-        $this->assertSame('', Display::linePath([], 100, 100, 10));
-    }
-
     public function testMoversRankTheBiggestVisitorChanges(): void
     {
         $now = ['channel' => [['label' => 'Direct', 'visitors' => 100], ['label' => 'Social', 'visitors' => 40]],

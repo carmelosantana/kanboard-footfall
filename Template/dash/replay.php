@@ -6,14 +6,14 @@ $replays = $page['replays'] ?? null;
 ob_start();
 ?>
 <?php if (!$on || $replays === null): ?>
-    <p class="ff-none"><?= t('Session replay is off for this site. It records only visitors who consent, and only managers can watch.') ?></p>
+    <p class="kd-none"><?= t('Session replay is off for this site. It records only visitors who consent, and only managers can watch.') ?></p>
 <?php elseif ($replays['total'] === 0): ?>
-    <p class="ff-none"><?= t('No replays yet. A visit is recorded only after the site calls footfall.replay.start() with the visitor\'s consent.') ?></p>
+    <p class="kd-none"><?= t('No replays yet. A visit is recorded only after the site calls footfall.replay.start() with the visitor\'s consent.') ?></p>
 <?php elseif (!$canManage): ?>
-    <p class="ff-none"><?= $replays['total'] === 1 ? t('1 recording in the last %d days.', \Kanboard\Plugin\Footfall\Model\Replay::DAYS) : t('%d recordings in the last %d days.', $replays['total'], \Kanboard\Plugin\Footfall\Model\Replay::DAYS) ?> <?= t('Only project managers can watch them.') ?></p>
+    <p class="kd-none"><?= $replays['total'] === 1 ? t('1 recording in the last %d days.', \Kanboard\Plugin\Footfall\Model\Replay::DAYS) : t('%d recordings in the last %d days.', $replays['total'], \Kanboard\Plugin\Footfall\Model\Replay::DAYS) ?> <?= t('Only project managers can watch them.') ?></p>
 <?php else: ?>
-    <table class="ff-t">
-        <thead><tr><th scope="col"><?= t('Entry page') ?></th><th scope="col"><?= t('Started') ?></th><th scope="col"><?= t('Length') ?></th><th scope="col"><?= t('Pages') ?></th><th scope="col"><?= t('Device') ?></th><th scope="col"><?= t('Clicks') ?></th><th scope="col"><span class="ff-vh"><?= t('Watch') ?></span></th></tr></thead>
+    <div class="kd-scroll"><table class="kd-t">
+        <thead><tr><th scope="col"><?= t('Entry page') ?></th><th scope="col"><?= t('Started') ?></th><th scope="col"><?= t('Length') ?></th><th scope="col"><?= t('Pages') ?></th><th scope="col"><?= t('Device') ?></th><th scope="col"><?= t('Clicks') ?></th><th scope="col"><span class="kd-vh"><?= t('Watch') ?></span></th></tr></thead>
         <tbody>
         <?php foreach ($replays['list'] as $r): ?>
             <tr>
@@ -27,7 +27,7 @@ ob_start();
             </tr>
         <?php endforeach ?>
         </tbody>
-    </table>
+    </table></div>
     <?php if ($replays['views'] !== []): ?>
         <?php
         $watchers = [];

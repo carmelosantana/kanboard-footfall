@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 — 2026-12-23
+
+- Footfall now requires Harbor 2.10.0 or later. The trend chart, badges, sparklines, share bars and page layout come
+  from Harbor's dash kit, which began as Footfall's own, so the two no longer carry separate copies. Counting visits is
+  unchanged.
+- The CSV link under the trend chart no longer touches the edge of its card.
+- On a phone, the list of session replays scrolls inside its card instead of widening the page.
+
 ## 1.1.0 — 2026-12-22
 
 - Umami compatibility: Footfall answers Umami's `/api/send` and `/api/batch`, so Umami's own tracker works against

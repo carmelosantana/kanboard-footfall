@@ -28,7 +28,7 @@ final class PageControllerTest extends FootfallTestCase
         $response->expects($this->once())->method('html')->willReturnCallback(function (string $html): void {
             $this->assertMatchesRegularExpression('~<title>\s*Analytics project &gt; Analytics\s*</title>~', $html);
             $this->assertStringContainsString('class="sidebar"', $html);
-            $this->assertStringContainsString('<header class="ff-head">', $html);
+            $this->assertStringContainsString('<header class="kd-head">', $html);
             $this->assertSame(1, preg_match_all('~<h1\b~', $html));
             $this->assertStringContainsString('<h2>Example</h2>', $html);
         });
@@ -207,7 +207,7 @@ final class PageControllerTest extends FootfallTestCase
         $page = $show();
         $this->assertStringContainsString('data-state="quiet">No recent hits</span>', $page);
         $this->assertStringContainsString('No hits in the last 24 hours', $page);
-        $this->assertStringContainsString('class="ff-kpis"', $page);
+        $this->assertStringContainsString('class="kd-kpis"', $page);
 
         $this->pageView($site, $now - 60);
         $page = $show();

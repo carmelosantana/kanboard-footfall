@@ -8,15 +8,15 @@ $heat = $page['heat'] ?? null;
 $devices = ['desktop' => t('Desktop'), 'mobile' => t('Mobile'), 'tablet' => t('Tablet')];
 
 if ($heat === null) {
-    echo $d->card('heat', t('Heatmap'), '<p class="ff-none">'.t('Heatmaps are off for this site. Turn them on in the site settings: the tag then counts clicks per element and scroll depth, with no recording.').'</p>');
+    echo $d->card('heat', t('Heatmap'), '<p class="kd-none">'.t('Heatmaps are off for this site. Turn them on in the site settings: the tag then counts clicks per element and scroll depth, with no recording.').'</p>');
     return;
 }
 if ($heat['path'] === null) {
-    echo $d->card('heat', t('Heatmap'), '<p class="ff-none">'.t('No clicks or scrolling recorded in this range. They arrive when visitors leave a page, from tags that carry data-heatmaps.').'</p>');
+    echo $d->card('heat', t('Heatmap'), '<p class="kd-none">'.t('No clicks or scrolling recorded in this range. They arrive when visitors leave a page, from tags that carry data-heatmaps.').'</p>');
     return;
 }
 
-$tools = '<nav class="ff-tabs" aria-label="'.t('Device').'">';
+$tools = '<nav class="kd-tabs" aria-label="'.t('Device').'">';
 foreach ($devices as $key => $text) {
     $tools .= $d->nav(['hdev' => $key === 'desktop' ? null : $key], $text, $heat['device'] === $key ? ' aria-current="true"' : '');
 }
@@ -28,7 +28,7 @@ $most = $grid === [] ? 1 : max(array_column($grid, 'clicks'));
 $total = array_sum(array_column($heat['elements'], 'clicks'));
 ob_start();
 ?>
-<nav class="ff-tabs ff-heat-pages" aria-label="<?= t('Page') ?>">
+<nav class="kd-tabs ff-heat-pages" aria-label="<?= t('Page') ?>">
     <?php foreach (array_slice($heat['pages'], 0, 8) as $item): ?>
         <?= $d->nav(['heat' => $item['path']], $d->e($item['path']).' <small>'.$d->compact($item['views']).'</small>', $item['path'] === $heat['path'] ? ' aria-current="true"' : '') ?>
     <?php endforeach ?>
@@ -55,9 +55,9 @@ ob_start();
     </figure>
     <div>
         <?php if ($heat['elements'] === []): ?>
-            <p class="ff-none"><?= t('No element has been clicked by five people yet.') ?></p>
+            <p class="kd-none"><?= t('No element has been clicked by five people yet.') ?></p>
         <?php else: ?>
-            <table class="ff-t ff-heat-el">
+            <table class="kd-t ff-heat-el">
                 <thead><tr><th scope="col"><?= t('Element') ?></th><th scope="col"><?= t('Clicks') ?></th><th scope="col"><?= t('Share') ?></th><th scope="col"><?= t('Rage') ?></th></tr></thead>
                 <tbody>
                 <?php foreach ($heat['elements'] as $row): ?>

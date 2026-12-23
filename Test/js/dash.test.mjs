@@ -9,33 +9,7 @@ function loadDash({ hasNow = true, liveUrl = '/live' } = {}) {
     const listeners = {};
     const intervals = [];
     const rafs = [];
-    let jsonParses = 0;
-    let qsaCalls = 0;
-    let tipSets = 0;
     let minsInnerHtmlSets = 0;
-
-    const rows = [
-        { cells: [{ innerHTML: 'Day' }, { innerHTML: 'Visitors' }, { innerHTML: 'Prev' }, { innerHTML: 'Change' }] },
-        { cells: [{ innerHTML: 'May 1' }, { innerHTML: '10' }, { innerHTML: '8' }, { innerHTML: '+25%' }] },
-        { cells: [{ innerHTML: 'May 2' }, { innerHTML: '20' }, { innerHTML: '10' }, { innerHTML: '+100%' }] },
-        { cells: [{ innerHTML: 'May 3' }, { innerHTML: '30' }, { innerHTML: '15' }, { innerHTML: '+100%' }] },
-    ];
-    const cross = { hidden: true, style: {}, firstChild: { style: {} }, lastChild: { hidden: true, style: {} } };
-    const tip = {
-        hidden: true,
-        style: {},
-        _html: '',
-        get innerHTML() { return this._html; },
-        set innerHTML(v) { tipSets++; this._html = v; },
-    };
-    const plot = {
-        dataset: { chart: JSON.stringify({ y: [10, 50, 100], z: [8, 25, 50] }) },
-        classList: { contains: (c) => c === 'ff-plot' },
-        firstChild: { getBoundingClientRect: () => ({ left: 0, width: 300 }) },
-        parentNode: { querySelectorAll: () => { qsaCalls++; return rows; } },
-        querySelector: (sel) => (sel === '.ff-cross' ? cross : tip),
-        closest: (sel) => (sel === '.ff-plot' ? plot : null),
-    };
 
     const barNodes = Array.from({ length: 3 }, () => ({ style: { setProperty(k, v) { this[k] = v; } } }));
     const activeEl = { textContent: '' };
@@ -60,9 +34,6 @@ function loadDash({ hasNow = true, liveUrl = '/live' } = {}) {
             hidden: false,
             getElementById: (id) => (id === 'footfall' ? root : (id === 'ff-now' ? nowEl : null)),
         },
-        JSON: {
-            parse(s) { jsonParses++; return JSON.parse(s); },
-        },
         requestAnimationFrame(fn) { rafs.push(fn); return rafs.length; },
         cancelAnimationFrame(id) { rafs[id - 1] = null; },
         setInterval(fn, ms) { intervals.push({ fn, ms }); return intervals.length; },
@@ -73,26 +44,15 @@ function loadDash({ hasNow = true, liveUrl = '/live' } = {}) {
 
     const flushRaf = () => rafs.splice(0).forEach((fn) => fn && fn());
     return {
-        plot, tip, cross, listeners, intervals, flushRaf, barNodes, activeEl,
+        listeners, intervals, flushRaf, barNodes, activeEl, feedEl,
         setFetchReply: (v) => { fetchReply = v; },
-        counts: () => ({ jsonParses, qsaCalls, tipSets, minsInnerHtmlSets }),
+        minsInnerHtmlSets: () => minsInnerHtmlSets,
     };
 }
 
-test('caches chart metadata and skips tooltip DOM writes when pointer stays in the same bucket', () => {
-    const { plot, listeners, flushRaf, counts } = loadDash();
-    const move = (x) => listeners.pointermove.forEach((fn) => fn({ target: plot, clientX: x }));
-
-    // 10 moves within bucket 0, then 10 moves within bucket 2.
-    for (let x = 0; x < 10; x++) {
-        move(x);
-        flushRaf();
-    }
-    for (let x = 280; x < 290; x++) {
-        move(x);
-        flushRaf();
-    }
-    assert.deepEqual(counts(), { jsonParses: 1, qsaCalls: 1, tipSets: 2, minsInnerHtmlSets: 0 });
+test('leaves the chart readout to Harbor and only polls', () => {
+    const { listeners } = loadDash();
+    assert.deepEqual(Object.keys(listeners), ['click']);
 });
 
 test('does not schedule a realtime poll timer when the realtime card is absent', () => {
@@ -101,13 +61,14 @@ test('does not schedule a realtime poll timer when the realtime card is absent',
 });
 
 test('updates realtime minute bars in place when bar count matches', async () => {
-    const { intervals, flushRaf, setFetchReply, barNodes, activeEl, counts } = loadDash({ hasNow: true });
+    const { intervals, flushRaf, setFetchReply, barNodes, activeEl, feedEl, minsInnerHtmlSets } = loadDash({ hasNow: true });
     assert.equal(intervals.length, 1);
-    setFetchReply({ active: 7, per_minute: [1, 2, 4], recent: [] });
+    setFetchReply({ active: 7, per_minute: [1, 2, 4], recent: [{ kind: 'event', name: '<b>', path: '/a', country: 'US', device: 'mobile', ago: 5 }] });
     intervals[0].fn();
     await new Promise((r) => setTimeout(r, 0));
     flushRaf();
     assert.equal(activeEl.textContent, '7');
-    assert.equal(counts().minsInnerHtmlSets, 0);
+    assert.equal(minsInnerHtmlSets(), 0);
     assert.deepEqual(barNodes.map((b) => b.style['--h']), ['25%', '50%', '100%']);
+    assert.match(feedEl.innerHTML, /<span class="kd-k ev">&lt;b&gt;<\/span><span class="kd-lab">\/a<\/span>/);
 });
