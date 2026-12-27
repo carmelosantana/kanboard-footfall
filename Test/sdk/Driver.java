@@ -33,6 +33,14 @@ public class Driver {
                     }
                     Footfall.event("odd", props);
                 }
+                case "big" -> {
+                    Map<String, Object> props = new LinkedHashMap<>();
+                    for (int i = 0; i < 20; i++) {
+                        props.put("p" + i, "ü".repeat(500));
+                    }
+                    props.put("revenue", 9.5);
+                    Footfall.event("big", props);
+                }
                 case "flush" -> Footfall.flush();
                 case "stop" -> Footfall.stop();
                 default -> throw new IllegalArgumentException(line);

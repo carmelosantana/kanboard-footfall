@@ -1,5 +1,5 @@
 // Footfall app SDK for Dart and Flutter (iOS, Android, desktop). MIT licence. No dependencies beyond dart:io.
-// Events wait in memory only and go out in batches of 25. Nothing identifies the person across launches.
+// Events wait in memory only and go out in batches of up to 25 events and 16 KB. Nothing identifies the person across launches.
 
 import 'dart:async';
 import 'dart:convert';
@@ -8,10 +8,14 @@ import 'dart:io';
 class Footfall {
   Footfall._();
 
+  // Footfall reads at most 16,384 bytes and refuses the rest, which would lose the whole batch.
+  static const _bodyMax = 16000;
+  static const _propsMax = 15360;
+
   static Uri? _endpoint;
   static String _appKey = '';
-  static Map<String, Object> _system = {};
-  static final List<Map<String, Object>> _events = [];
+  static List<int> _head = [];
+  static final List<List<int>> _events = [];
   static String _current = '/';
   static Timer? _timer;
   static bool _sending = false;
@@ -24,7 +28,7 @@ class Footfall {
     stop();
     _endpoint = Uri.parse(endpoint);
     _appKey = appKey;
-    _system = {
+    final system = {
       'appVersion': appVersion,
       'os': Platform.operatingSystem == 'ios' ? 'iOS' : Platform.operatingSystem,
       'osVersion': Platform.operatingSystemVersion.split(' ').first,
@@ -32,6 +36,7 @@ class Footfall {
       'locale': Platform.localeName.split('.').first.replaceAll('_', '-'),
       'debug': debug,
     };
+    _head = utf8.encode('{"system":${jsonEncode(system)},"events":[');
     _timer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (_failures == 0 || !DateTime.now().isBefore(_retryAt)) flush();
     });
@@ -44,17 +49,23 @@ class Footfall {
     _push({'type': 'screen', 'name': _current, 'ts': DateTime.now().millisecondsSinceEpoch});
   }
 
-  /// A named event on the current screen. Values are strings, numbers or booleans.
+  /// A named event on the current screen. Values are strings, numbers or booleans: up to 30, and 15 KB
+  /// together. What does not fit is left out.
   static void event(String name, [Map<String, Object?> props = const {}]) {
     if (name.isEmpty) return;
     final clean = <String, Object>{};
+    var room = _propsMax;
     for (final entry in props.entries) {
-      final value = entry.value;
+      var value = entry.value;
       if (value is String) {
-        clean[entry.key] = value.length > 500 ? value.substring(0, 500) : value;
-      } else if (value is bool || (value is num && value.isFinite)) {
-        clean[entry.key] = value!;
+        value = value.length > 500 ? value.substring(0, 500) : value;
+      } else if (value is! bool && !(value is num && value.isFinite)) {
+        continue;
       }
+      final size = utf8.encode(jsonEncode({entry.key: value})).length;
+      if (size > room) continue;
+      room -= size;
+      clean[entry.key] = value!;
       if (clean.length >= 30) break;
     }
     _push({'type': 'event', 'name': name, 'screen': _current, 'props': clean, 'ts': DateTime.now().millisecondsSinceEpoch});
@@ -73,9 +84,21 @@ class Footfall {
 
   static void _push(Map<String, Object> event) {
     if (_endpoint == null) return;
-    _events.add(event);
+    _events.add(utf8.encode(jsonEncode(event)));
     if (_events.length > 500) _events.removeRange(0, _events.length - 500);
     if (_events.length >= 25 && _failures == 0) flush();
+  }
+
+  /// The oldest events that fit in one request, and always at least one.
+  static List<List<int>> _nextBatch() {
+    final batch = <List<int>>[];
+    var size = _head.length + 2;
+    for (final event in _events.take(25)) {
+      size += event.length + 1;
+      if (batch.isNotEmpty && size > _bodyMax) break;
+      batch.add(event);
+    }
+    return batch;
   }
 
   /// Sends what is queued. 429, 5xx and network errors keep the batch and wait 10 seconds, then twice as long after
@@ -88,13 +111,20 @@ class Footfall {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
       while (_events.isNotEmpty) {
-        final batch = _events.take(25).toList();
+        final batch = _nextBatch();
         var status = 0;
         try {
           final request = await client.postUrl(endpoint);
           request.headers.contentType = ContentType.json;
           request.headers.set('App-Key', _appKey);
-          request.write(jsonEncode({'system': _system, 'events': batch}));
+          final body = BytesBuilder()..add(_head);
+          for (final event in batch) {
+            if (!identical(event, batch.first)) body.addByte(0x2c);
+            body.add(event);
+          }
+          body.add(const [0x5d, 0x7d]);
+          request.contentLength = body.length;
+          request.add(body.takeBytes());
           final response = await request.close().timeout(const Duration(seconds: 10));
           status = response.statusCode;
           await response.drain<void>().timeout(const Duration(seconds: 10));

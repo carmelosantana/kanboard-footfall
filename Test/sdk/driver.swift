@@ -37,6 +37,10 @@ while let line = readLine() {
         var props: [String: Any] = ["nan": Double.nan, "inf": Float.infinity, "list": [1], "map": ["a": 1]]
         for i in 0..<40 { props["p\(i)"] = String(repeating: "x", count: 600) }
         Footfall.event("odd", props: props)
+    case "big":
+        var props: [String: Any] = ["revenue": 9.5]
+        for i in 0..<20 { props["p\(i)"] = String(repeating: "ü", count: 500) }
+        Footfall.event("big", props: props)
     case "flush": Footfall.flush()
     case "stop": Footfall.stop()
     default: fatalError(line)

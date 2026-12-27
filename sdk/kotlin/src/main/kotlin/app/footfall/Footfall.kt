@@ -1,5 +1,5 @@
 // Footfall app SDK for Android and the JVM. MIT licence. No dependencies.
-// Events wait in memory only and go out in batches of 25. Nothing identifies the person across launches.
+// Events wait in memory only and go out in batches of up to 25 events and 16 KB. Nothing identifies the person across launches.
 
 package app.footfall
 
@@ -11,6 +11,10 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 object Footfall {
+    // Footfall reads at most 16,384 bytes and refuses the rest, which would lose the whole batch.
+    private const val BODY_MAX = 16000
+    private const val PROPS_MAX = 15360
+
     private val executor = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "footfall").apply { isDaemon = true } }
     private val events = ArrayDeque<String>()
     private var endpoint: URL? = null
@@ -48,11 +52,15 @@ object Footfall {
         }
     }
 
-    /** A named event on the current screen. Values are strings, numbers or booleans. */
+    /**
+     * A named event on the current screen. Values are strings, numbers or booleans: up to 30, and 15 KB together. What
+     * does not fit is left out.
+     */
     @JvmStatic
     @JvmOverloads
     fun event(name: String, props: Map<String, Any?> = emptyMap()) {
         if (name.isEmpty()) return
+        var room = PROPS_MAX
         val pairs = props.entries.mapNotNull { (key, value) ->
             when (value) {
                 is String -> "${json(key)}:${json(value.take(500))}"
@@ -60,7 +68,7 @@ object Footfall {
                 is Number -> if (value.toDouble().isFinite()) "${json(key)}:$value" else null
                 else -> null
             }
-        }.take(30)
+        }.filter { pair -> (size(pair) <= room).also { if (it) room -= size(pair) } }.take(30)
         executor.execute {
             push("{\"type\":\"event\",\"name\":${json(name)},\"screen\":${json(current)},\"props\":{${pairs.joinToString(",")}},\"ts\":${System.currentTimeMillis()}}")
         }
@@ -90,6 +98,18 @@ object Footfall {
         if (events.size >= 25 && failures == 0) send()
     }
 
+    /** The length of a piece of JSON in the request, with the comma after it. */
+    private fun size(json: String) = json.toByteArray().size + 1
+
+    /** The oldest events that fit in one request, and always at least one. */
+    private fun nextBatch(): List<String> {
+        var size = size("{\"system\":$system,\"events\":[]}")
+        return events.take(25).filterIndexed { i, event ->
+            size += size(event)
+            i == 0 || size <= BODY_MAX
+        }
+    }
+
     /**
      * 429, 5xx and network errors keep the batch and wait 10 seconds, then twice as long after each further failure,
      * up to 5 minutes; any other reply removes it.
@@ -97,7 +117,7 @@ object Footfall {
     private fun send() {
         val url = endpoint ?: return
         while (events.isNotEmpty()) {
-            val batch = events.take(25)
+            val batch = nextBatch()
             val status = try {
                 val connection = url.openConnection() as HttpURLConnection
                 connection.requestMethod = "POST"

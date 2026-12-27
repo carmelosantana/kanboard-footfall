@@ -19,6 +19,8 @@ Future<void> main() async {
           'nan': double.nan, 'inf': double.infinity, 'list': [1], 'map': {'a': 1}, 'none': null,
           for (var i = 0; i < 40; i++) 'p$i': 'x' * 600,
         });
+      case 'big':
+        Footfall.event('big', {for (var i = 0; i < 20; i++) 'p$i': 'ü' * 500, 'revenue': 9.5});
       case 'flush':
         Footfall.flush();
       case 'stop':

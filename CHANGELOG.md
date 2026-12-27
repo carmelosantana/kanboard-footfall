@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- App SDKs: a batch no longer grows past the 16 KB Footfall accepts. Before, 25 events with long texts could go over it,
+  got a `413`, and the SDK dropped all 25. Now they go out in several requests. An event whose props are too large by
+  themselves keeps those that fit.
 - App SDKs for Swift, Kotlin and Dart: after a `429`, a `5xx` or a network error they wait for the timer and back off,
   like the JavaScript one, instead of trying again on every event. Starting again begins with an empty queue. Props
   that cannot be sent no longer use up the 30 kept.

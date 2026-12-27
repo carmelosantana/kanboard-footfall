@@ -1,5 +1,5 @@
 // Footfall app SDK for Apple platforms. MIT licence.
-// Events wait in memory only and go out in batches of 25. Nothing identifies the person across launches:
+// Events wait in memory only and go out in batches of up to 25 events and 16 KB. Nothing identifies the person across launches:
 // no device ID, no advertising ID, no stored identifier.
 
 import Foundation
@@ -22,7 +22,8 @@ public enum Footfall {
     /// A screen view, such as `/home` or `settings`.
     public static func screen(_ name: String) { client.screen(name) }
 
-    /// A named event on the current screen. Values are strings, numbers or booleans.
+    /// A named event on the current screen. Values are strings, numbers or booleans: up to 30, and 15 KB
+    /// together. What does not fit is left out.
     public static func event(_ name: String, props: [String: Any] = [:]) { client.event(name, props: props) }
 
     /// Sends what is queued now, for example when the app moves to the background.
@@ -83,15 +84,17 @@ struct System: Encodable {
 }
 
 private struct Event: Encodable {
-    /// Not sent: tells the events of one batch apart from the rest of the queue.
-    let id: Int
     let type: String
     let name: String
     let screen: String?
     let props: [String: Value]?
     let ts: Int64
+}
 
-    enum CodingKeys: String, CodingKey { case type, name, screen, props, ts }
+/// An event as it is sent. The id tells the events of one batch apart from the rest of the queue.
+private struct Queued {
+    let id: Int
+    let json: Data
 }
 
 private enum Value: Encodable {
@@ -119,17 +122,16 @@ private enum Value: Encodable {
     }
 }
 
-private struct Batch: Encodable {
-    let system: System
-    let events: [Event]
-}
-
 private final class Client {
+    // Footfall reads at most 16,384 bytes and refuses the rest, which would lose the whole batch.
+    private static let bodyMax = 16000
+    private static let propsMax = 15360
+
     private let queue = DispatchQueue(label: "footfall")
     private var url: URL?
     private var appKey = ""
-    private var system: System?
-    private var events: [Event] = []
+    private var head = Data()
+    private var events: [Queued] = []
     private var current = "/"
     private var sending = false
     private var timer: DispatchSourceTimer?
@@ -147,11 +149,12 @@ private final class Client {
     }
 
     func configure(url: URL, appKey: String, system: System) {
+        guard let json = try? JSONEncoder().encode(system) else { return }
         queue.async {
             self.reset()
             self.url = url
             self.appKey = appKey
-            self.system = system
+            self.head = Data("{\"system\":".utf8) + json + Data(",\"events\":[".utf8)
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now() + 10, repeating: 10)
             timer.setEventHandler {
@@ -166,15 +169,23 @@ private final class Client {
         guard !name.isEmpty else { return }
         queue.async {
             self.current = "/" + name.drop(while: { $0 == "/" })
-            self.push(Event(id: self.nextID(), type: "screen", name: self.current, screen: nil, props: nil, ts: Self.now()))
+            self.push(Event(type: "screen", name: self.current, screen: nil, props: nil, ts: Self.now()))
         }
     }
 
     func event(_ name: String, props: [String: Any]) {
         guard !name.isEmpty else { return }
-        let clean = Dictionary(uniqueKeysWithValues: props.lazy.compactMap { key, value in Value(value).map { (key, $0) } }.prefix(30))
+        var clean: [String: Value] = [:]
+        var room = Self.propsMax
+        for (key, any) in props {
+            guard let value = Value(any), let size = try? JSONEncoder().encode([key: value]).count, size <= room else { continue }
+            room -= size
+            clean[key] = value
+            if clean.count >= 30 { break }
+        }
+        let kept = clean
         queue.async {
-            self.push(Event(id: self.nextID(), type: "event", name: name, screen: self.current, props: clean, ts: Self.now()))
+            self.push(Event(type: "event", name: name, screen: self.current, props: kept, ts: Self.now()))
         }
     }
 
@@ -193,29 +204,31 @@ private final class Client {
         run += 1
     }
 
-    private func nextID() -> Int {
-        lastID += 1
-        return lastID
-    }
-
     private static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
     private func push(_ event: Event) {
-        guard url != nil else { return }
-        events.append(event)
+        guard url != nil, let json = try? JSONEncoder().encode(event) else { return }
+        lastID += 1
+        events.append(Queued(id: lastID, json: json))
         if events.count > 500 { events.removeFirst(events.count - 500) }
         if events.count >= 25 && failures == 0 { send() }
+    }
+
+    /// The oldest events that fit in one request, and always at least one.
+    private func nextBatch() -> ArraySlice<Queued> {
+        var size = head.count + 2
+        return events.prefix(25).prefix {
+            size += $0.json.count + 1
+            return $0.id == events[0].id || size <= Self.bodyMax
+        }
     }
 
     /// Sends the queue batch by batch. 429, 5xx and network errors keep the batch and wait 10 seconds, then twice as
     /// long after each further failure, up to 5 minutes; any other reply removes it.
     private func send() {
-        guard !sending, let url = url, let system = system, !events.isEmpty else { return }
-        let batch = Array(events.prefix(25))
-        guard let body = try? JSONEncoder().encode(Batch(system: system, events: batch)) else {
-            events.removeFirst(batch.count)
-            return
-        }
+        guard !sending, let url = url, !events.isEmpty else { return }
+        let batch = nextBatch()
+        let body = head + Data(batch.map(\.json).joined(separator: Data(",".utf8))) + Data("]}".utf8)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false
@@ -240,7 +253,7 @@ private final class Client {
                 }
                 self.failures = 0
                 // The cap may have trimmed the queue while this batch was out: remove exactly what was sent.
-                let last = batch[batch.count - 1].id
+                let last = batch.last!.id
                 self.events.removeAll { $0.id <= last }
                 self.send()
             }

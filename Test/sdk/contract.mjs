@@ -22,8 +22,10 @@ async function setup(t, replies = []) {
         } catch {
             return; // The app gave up halfway: not a request it finished.
         }
-        const reply = replies.shift() ?? 202;
-        sent.push({ at: Date.now(), method: request.method, url: request.url, headers: request.headers, body: JSON.parse(body) });
+        // Footfall reads at most 16 KB, and an SDK drops what gets a 413.
+        const size = Buffer.byteLength(body);
+        const reply = replies.shift() ?? (size > 16384 ? 413 : 202);
+        sent.push({ size, at: Date.now(), method: request.method, url: request.url, headers: request.headers, body: JSON.parse(body) });
         if (reply === 'cut') {
             request.socket.destroy();
             return;
@@ -158,6 +160,26 @@ test(name, { concurrency: true }, async (t) => {
             const [{ props }] = sent[0].body.events;
             assert.equal(Object.keys(props).length, 30);
             assert.ok(Object.values(props).every((value) => value === 'x'.repeat(500)), 'NaN, infinity and nested values are left out.');
+        }),
+
+        it('splits a batch that would be over 16 KB, counted in bytes', async (t) => {
+            const { run, sent, until } = await setup(t);
+            const events = Array.from({ length: 25 }, (_, i) => ({ do: 'event', name: 'e' + i, props: { plan: 'ü'.repeat(500), n: i } }));
+            await run(...events);
+            await until(2);
+            assert.ok(sent.every(({ size }) => size <= 16384), 'sizes: ' + sent.map(({ size }) => size));
+            assert.deepEqual(names(sent), events.map((e) => e.name));
+        }),
+
+        it('keeps an event whose props alone are over 16 KB, with the props that fit', async (t) => {
+            const { run, sent, until } = await setup(t);
+            await run({ do: 'big' }, { do: 'screen', name: '/next' }, flush);
+            await until(1);
+            assert.ok(sent[0].size <= 16384, 'size: ' + sent[0].size);
+            assert.deepEqual(names(sent), ['big', '/next']);
+            const { props } = sent[0].body.events[0];
+            assert.ok(Object.keys(props).length > 10);
+            assert.equal(props.revenue, 9.5, 'A small prop still fits after large ones.');
         }),
 
         it('does nothing for empty names or after stop, and a new start begins empty', async (t) => {
