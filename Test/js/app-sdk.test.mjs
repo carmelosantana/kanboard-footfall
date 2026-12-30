@@ -108,6 +108,34 @@ test('flushes on a timer, and does nothing while stopped or for empty names', as
     assert.equal(sent.length, 1);
 });
 
+// Footfall reads at most 16 KB, and a 413 drops the batch.
+const size = ({ init }) => Buffer.byteLength(init.body);
+
+test('splits a batch that would be over 16 KB, counted in bytes', async () => {
+    const { client, sent } = setup();
+    for (let i = 0; i < 25; i++) {
+        client.event('e' + i, { plan: 'ü'.repeat(500), n: i });
+    }
+    await client.flush();
+    assert.ok(sent.every((request) => size(request) <= 16384), 'sizes: ' + sent.map(size));
+    assert.deepEqual(sent.flatMap(({ body }) => body.events.map((e) => e.name)), Array.from({ length: 25 }, (_, i) => 'e' + i));
+    assert.equal(sent.length, 2);
+    assert.equal(client.size(), 0);
+});
+
+test('keeps an event whose props alone are over 16 KB, with the props that fit', async () => {
+    const { client, sent } = setup();
+    client.event('big', { ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => ['p' + i, 'ü'.repeat(500)])), revenue: 9.5 });
+    client.screen('/next');
+    await client.flush();
+    assert.equal(sent.length, 1);
+    assert.ok(size(sent[0]) <= 16384, 'size: ' + size(sent[0]));
+    const [{ props }, next] = sent[0].body.events;
+    assert.ok(Object.keys(props).length > 10);
+    assert.equal(props.revenue, 9.5, 'A small prop still fits after large ones.');
+    assert.equal(next.name, '/next');
+});
+
 test('debug builds are marked and props are trimmed to plain values', async () => {
     const { client, sent } = setup({ options: { debug: true } });
     client.event('x', { ok: true, n: 2, s: 'a'.repeat(600), nested: { no: 1 }, list: [1] });

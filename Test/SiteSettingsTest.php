@@ -119,6 +119,22 @@ final class SiteSettingsTest extends FootfallTestCase
         $this->assertForbidden(fn () => $this->render('appKey', [], 'POST'));
     }
 
+    // Catches: PostgreSQL pads an empty CHAR(64) with spaces, which read as a link that nobody made.
+    public function testSharingIsOffUntilALinkIsMade(): void
+    {
+        foreach (['', str_repeat(' ', 64)] as $empty) {
+            $this->container['db']->table('footfall_sites')->eq('id', $this->siteId)->update(['share_hash' => $empty]);
+            $html = $this->render('settings');
+            $this->assertStringContainsString('No share link.', $html);
+            $this->assertStringNotContainsString('A share link is active.', $html);
+            $this->assertStringNotContainsString('Turn sharing off', $html);
+        }
+        $this->sites->setShare($this->projectId, $this->siteId, true);
+        $html = $this->render('settings');
+        $this->assertStringContainsString('A share link is active.', $html);
+        $this->assertStringContainsString('Turn sharing off', $html);
+    }
+
     public function testAnAppIsAddedWithoutADomain(): void
     {
         $this->assertMatchesRegularExpression('~name="kind" value="app"~', $this->render('create'));

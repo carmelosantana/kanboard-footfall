@@ -1,7 +1,10 @@
 // Footfall app SDK for JavaScript runtimes: React Native, Electron, Tauri, or any app with fetch.
-// MIT licence. Events wait in memory only and are sent in batches of 25; nothing identifies the person across launches.
+// MIT licence. Events wait in memory only and are sent in batches of up to 25 events and 16 KB; nothing identifies the person across launches.
 
 const BATCH = 25;
+// Footfall reads at most 16,384 bytes and refuses the rest, which would lose the whole batch.
+const BODY_MAX = 16000;
+const PROPS_MAX = 15360;
 const QUEUE_MAX = 500;
 const INTERVAL = 10000;
 const BACKOFF_MAX = 300000;
@@ -10,16 +13,31 @@ function screenPath(name) {
     return '/' + String(name).replace(/^\/+/, '');
 }
 
+/** The length of a text in UTF-8, without TextEncoder, which older React Native lacks. */
+function bytes(text) {
+    let n = 0;
+    for (const char of text) {
+        const code = char.codePointAt(0);
+        n += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    }
+    return n;
+}
+
+/** Up to 30 plain values, leaving out what does not fit in PROPS_MAX. */
 function cleanProps(props) {
     const out = {};
+    let room = PROPS_MAX;
     for (const [key, value] of Object.entries(props || {})) {
-        if (typeof value === 'string') {
-            out[key] = value.slice(0, 500);
-        } else if (typeof value === 'number' && Number.isFinite(value)) {
-            out[key] = value;
-        } else if (typeof value === 'boolean') {
-            out[key] = value;
+        if (typeof value !== 'string' && typeof value !== 'boolean' && !Number.isFinite(value)) {
+            continue;
         }
+        const kept = typeof value === 'string' ? value.slice(0, 500) : value;
+        const size = bytes(JSON.stringify({ [key]: kept }));
+        if (size > room) {
+            continue;
+        }
+        room -= size;
+        out[key] = kept;
         if (Object.keys(out).length >= 30) {
             break;
         }
@@ -44,7 +62,8 @@ export function createClient(options) {
         locale: String(options.locale || globalThis.navigator?.language || ''),
         debug: options.debug === true,
     };
-    let queue = [];
+    const head = `{"system":${JSON.stringify(system)},"events":[`;
+    let queue = []; // { json, size } of each event
     let timer = null;
     let current = '/';
     let stopped = false;
@@ -72,7 +91,8 @@ export function createClient(options) {
         if (stopped) {
             return;
         }
-        queue.push(event);
+        const json = JSON.stringify(event);
+        queue.push({ json, size: bytes(json) });
         if (queue.length > QUEUE_MAX) {
             queue = queue.slice(queue.length - QUEUE_MAX);
         }
@@ -83,6 +103,16 @@ export function createClient(options) {
         }
     }
 
+    /** The oldest events that fit in one request, and always at least one. */
+    function nextBatch() {
+        let size = bytes(head) + 2;
+        let n = 0;
+        while (n < queue.length && n < BATCH && (n === 0 || size + queue[n].size + 1 <= BODY_MAX)) {
+            size += queue[n++].size + 1;
+        }
+        return queue.slice(0, n);
+    }
+
     /** Sends what is queued. 429, 5xx and network errors keep the batch for the next try; other 4xx drop it. */
     async function flush() {
         if (sending) {
@@ -90,14 +120,14 @@ export function createClient(options) {
         }
         sending = (async () => {
             while (queue.length && !stopped) {
-                const batch = queue.slice(0, BATCH);
+                const batch = nextBatch();
                 let status = 0;
                 try {
                     const reply = await doFetch(options.endpoint, {
                         method: 'POST',
                         credentials: 'omit',
                         headers: { 'Content-Type': 'application/json', 'App-Key': options.appKey },
-                        body: JSON.stringify({ system, events: batch }),
+                        body: head + batch.map(({ json }) => json).join(',') + ']}',
                     });
                     status = reply.status;
                 } catch {

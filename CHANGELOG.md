@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.1 — 2026-12-30
+
+- App SDKs: a batch no longer grows past the 16 KB Footfall accepts. Before, 25 events with long texts could go over it,
+  got a `413`, and the SDK dropped all 25. Now they go out in several requests. An event whose props are too large by
+  themselves keeps those that fit.
+- App SDKs for Swift, Kotlin and Dart: after a `429`, a `5xx` or a network error they wait for the timer and back off,
+  like the JavaScript one, instead of trying again on every event. Starting again begins with an empty queue. Props
+  that cannot be sent no longer use up the 30 kept.
+- Swift: a prop that is not a finite number no longer drops its whole batch, `flush()` sends everything queued, and
+  events are no longer lost when the queue is full while a batch is on its way.
+- Kotlin: Java no longer resends a batch by itself when the connection drops, which could count it twice. Dart:
+  requests time out, and the language is read correctly on Linux.
+- On PostgreSQL, a site's settings no longer say a share link is active when nobody has made one.
+- Filtered dashboard pages are faster on PostgreSQL and MariaDB: a page copies its matching hits once and reads the
+  copy. Outcomes with funnels takes its visit count from the daily totals.
+- Web vitals on a filtered page come from the daily totals, like on an unfiltered one, and the page says that filters
+  do not apply to them. Before, a filter changed the figure slightly without narrowing it.
+
 ## 1.2.0 — 2026-12-23
 
 - Footfall now requires Harbor 2.10.0 or later. The trend chart, badges, sparklines, share bars and page layout come
