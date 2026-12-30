@@ -53,9 +53,10 @@ $switches = [
                 <p><a id="footfall-share-link" href="<?= $shareUrl ?>" rel="noreferrer"><?= $shareUrl ?></a></p>
                 <p><small><?= t('Umami dashboards can use the token alone, in the x-umami-share-token header:') ?></small> <code id="footfall-share-token"><?= $e($revealed['share']) ?></code></p>
             <?php endif ?>
+            <?php $sharing = trim($site['share_hash'] ?? '') !== ''; // PostgreSQL pads an empty CHAR with spaces. ?>
             <form method="post" action="<?= $href('share') ?>" class="ff-inline">
                 <?= $this->form->csrf() ?>
-                <?php if (($site['share_hash'] ?? '') !== ''): ?>
+                <?php if ($sharing): ?>
                     <p><?= t('A share link is active. Anyone holding it can read this site\'s numbers, without signing in.') ?></p>
                     <input type="hidden" name="on" value="1"><button type="submit" class="kd-btn"><?= t('Replace the link') ?></button>
                 <?php else: ?>
@@ -63,7 +64,7 @@ $switches = [
                     <input type="hidden" name="on" value="1"><button type="submit" class="kd-btn"><?= t('Make a share link') ?></button>
                 <?php endif ?>
             </form>
-            <?php if (($site['share_hash'] ?? '') !== ''): ?>
+            <?php if ($sharing): ?>
                 <form method="post" action="<?= $href('share') ?>" class="ff-inline">
                     <?= $this->form->csrf() ?><input type="hidden" name="on" value="0"><button type="submit" class="kd-btn ff-quiet"><?= t('Turn sharing off') ?></button>
                 </form>
