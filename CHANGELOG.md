@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 — 2026-12-30
 
 - App SDKs: a batch no longer grows past the 16 KB Footfall accepts. Before, 25 events with long texts could go over it,
   got a `413`, and the SDK dropped all 25. Now they go out in several requests. An event whose props are too large by
