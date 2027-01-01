@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- "Open on page", opened while logged out, reaches the site after the login with Kanboard 1.2.61 too. That version's pages
+  let a form lead only to Kanboard itself, so a browser stopped there.
+
 ## 1.2.1 — 2026-12-30
 
 - App SDKs: a batch no longer grows past the 16 KB Footfall accepts. Before, 25 events with long texts could go over it,

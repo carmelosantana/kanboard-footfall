@@ -93,18 +93,47 @@ final class HeatOverlayTest extends FootfallTestCase
         $this->assertStringNotContainsString('heatOverlay', $html);
     }
 
+    /**
+     * A page that goes on by itself, no redirect: someone who had to log in first comes from the login page's form, and since
+     * Kanboard 1.2.61 a browser stops a form that leads to another address, redirects included.
+     */
     public function testOpenOnPageSendsTheViewerToTheSiteWithATokenInTheFragment(): void
     {
-        $location = '';
-        $response = $this->createMock(Response::class);
-        $response->method('redirect')->willReturnCallback(function (string $url) use (&$location): void {
-            $location = $url;
-        });
-        $this->container['response'] = $response;
-        $this->pageRequest(['project_id' => $this->projectId, 'site_id' => $this->siteId, 'heat' => '/pricing', 'range' => '7d'], 'GET', [], false);
-        (new FootfallController($this->container))->heatOverlay();
+        $location = $this->openOnPage('/pricing');
         $this->assertMatchesRegularExpression('~\Ahttps://example\.com/pricing#footfall-heat=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}\z~', $location);
         $claims = $this->container['footfallHeat']->overlayClaims(substr($location, strpos($location, '=') + 1), time());
         $this->assertSame([$this->siteId, '/pricing'], [$claims['site'], $claims['path']]);
+    }
+
+    public function testOpenOnPageKeepsAnOddPathInsideItsAddress(): void
+    {
+        foreach (['/a"><script>x</script>' => '/a"><script>x</script>', "/b?q=1&r=\'é c#d" => "/b?q=1&r=\'é c%23d", '/100%25' => '/100%25'] as $path => $expected) {
+            $this->assertStringStartsWith('https://example.com'.$expected.'#footfall-heat=', $this->openOnPage($path));
+        }
+    }
+
+    /** @return string where the page goes on to */
+    private function openOnPage(string $path): string
+    {
+        $html = '';
+        $headers = [];
+        $response = $this->createMock(Response::class);
+        $response->expects($this->never())->method('redirect');
+        $response->method('withHeader')->willReturnCallback(function (string $name, string $value) use (&$headers, $response): Response {
+            $headers[$name] = $value;
+            return $response;
+        });
+        $response->method('html')->willReturnCallback(function (string $out) use (&$html): void {
+            $html = $out;
+        });
+        $this->container['response'] = $response;
+        $this->pageRequest(['project_id' => $this->projectId, 'site_id' => $this->siteId, 'heat' => $path, 'range' => '7d'], 'GET', [], false);
+        (new FootfallController($this->container))->heatOverlay();
+        $this->assertSame('no-store', $headers['Cache-Control'] ?? null, 'The address carries a token.');
+        $this->assertStringNotContainsString('<script', $html);
+        $this->assertSame(1, preg_match('~<meta http-equiv="refresh" content="0;url=([^"]*)">~', $html, $refresh));
+        $this->assertSame(1, preg_match('~<a href="([^"]*)">~', $html, $link));
+        $this->assertSame($refresh[1], $link[1]);
+        return html_entity_decode($link[1], ENT_QUOTES);
     }
 }
