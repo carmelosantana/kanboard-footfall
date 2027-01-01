@@ -359,3 +359,105 @@ test('the tracker hands data-exclude to the replay', async () => {
     assert.equal(await sandbox.window.footfall.replay.start(), false);
     assert.equal(calls.length, 0);
 });
+
+const stops = (c) => c.requests.filter((r) => r.path === '/api/replay/stop').map((r) => r.body.t[0]);
+const first = (id) => id.repeat(32);
+
+/** Starts are answered with one id after another: a recording that is over is not gone on with. */
+function rows(ids, replies = {}) {
+    const left = [...ids];
+    return { '/api/replay/start': (body) => (body.t ? { status: 200, body: { t: body.t, q: 0 } } : { status: 201, body: { t: first(left.shift()), q: 0 } }), ...replies };
+}
+
+test('stop deletes a recording that ended because it was full or an upload failed', async () => {
+    for (const reply of [{ status: 413 }, { status: 507 }, () => Promise.reject(new Error('offline'))]) {
+        const c = client({ replies: rows('ab', { '/api/replay': reply }) });
+        await c.replay.start();
+        c.options().emit({ type: 4, timestamp: 1 });
+        await c.replay.flush();
+        assert.equal(c.stopped(), 1);
+        assert.deepEqual(stops(c), [], 'It stays while the visitor agrees.');
+        assert.equal(await c.replay.stop(), true);
+        assert.deepEqual(stops(c), ['a']);
+        assert.equal(await c.replay.stop(), false, 'Nothing is left.');
+        assert.equal(c.store.size, 0);
+    }
+});
+
+test('stop deletes every recording of the visit, also those of earlier pages', async () => {
+    const c = client({ replies: rows('ab', { '/api/replay': { status: 413 } }) });
+    await c.replay.start();
+    c.options().emit({ type: 4, timestamp: 1 });
+    await c.replay.flush();
+    await c.replay.start();
+    const later = client({ replies: rows('c') });
+    for (const [key, value] of c.store) later.store.set(key, value);
+    assert.equal(await replayClient(later.env).stop(), true);
+    assert.deepEqual(stops(later).sort(), ['a', 'b']);
+    assert.equal(later.store.size, 0);
+
+    // The server ends a recording by itself too, and the next start brings another one.
+    const old = client({ replies: { '/api/replay/start': { status: 201, body: { t: first('d'), q: 0 } } } });
+    old.store.set('footfallReplay', first('c'));
+    await old.replay.start();
+    await old.replay.stop();
+    assert.deepEqual(stops(old).sort(), ['c', 'd']);
+    const sampled = client({ replies: { '/api/replay/start': { status: 204, body: null } } });
+    sampled.store.set('footfallReplay', first('e'));
+    await sampled.replay.start();
+    assert.equal(await sampled.replay.stop(), true);
+    assert.deepEqual(stops(sampled), ['e']);
+});
+
+test('a deletion that failed is tried again, a few times and on the next page', async () => {
+    let works = false;
+    const c = client({ replies: rows('a', { '/api/replay/stop': () => (works ? { status: 204 } : { status: 500 }) }) });
+    await c.replay.start();
+    assert.equal(await c.replay.stop(), false, 'Not deleted yet, so it does not say so.');
+    for (let i = 0; i < 9; i++) await c.settle();
+    assert.equal(stops(c).length, 3, 'Not for ever.');
+    assert.equal(c.store.has('footfallReplay'), false, 'And nothing records on with it.');
+
+    works = true;
+    replayClient(c.env);
+    await c.settle();
+    assert.equal(stops(c).length, 4);
+    assert.equal(c.store.size, 0);
+    replayClient(c.env);
+    await c.settle();
+    assert.equal(stops(c).length, 4);
+});
+
+test('a start that comes back after stop is deleted until that worked, without storage too', async () => {
+    const replies = [];
+    let works = false;
+    const c = client({ replies: {
+        '/api/replay/start': () => new Promise((resolve) => replies.push(resolve)),
+        '/api/replay/stop': () => (works ? { status: 204 } : Promise.reject(new Error('offline'))),
+    } });
+    c.env.storage = null;
+    const replay = replayClient(c.env);
+    const starting = replay.start();
+    await replay.stop();
+    replies[0]({ status: 201, body: { t: first('a'), q: 0 } });
+    assert.equal(await starting, false);
+    works = true;
+    await c.settle();
+    await c.settle();
+    assert.deepEqual(stops(c), ['a', 'a']);
+});
+
+test('a late refusal of an old recording leaves the new one alone', async () => {
+    const waiting = [];
+    const c = client({ replies: rows('ab', { '/api/replay': () => new Promise((resolve) => waiting.push(resolve)) }) });
+    await c.replay.start();
+    c.options().emit({ type: 4, timestamp: 1 });
+    c.replay.flush();
+    for (let i = 0; i < 5; i++) await null;
+    await c.replay.stop();
+    assert.equal(await c.replay.start(), true);
+    waiting[0]({ status: 404 });
+    for (let i = 0; i < 20; i++) await null;
+    assert.equal(c.stopped(), 1, 'Only the first recorder.');
+    assert.equal(c.store.get('footfallReplay'), first('b'));
+});

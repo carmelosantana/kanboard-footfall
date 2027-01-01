@@ -6,6 +6,8 @@
   let a form lead only to Kanboard itself, so a browser stopped there.
 - Session replay stops on an excluded page that a site opens without loading it anew, and goes on after it. Before, the
   recording ran on there, with its texts masked as everywhere. Paths in `data-exclude` are no longer recorded either.
+- `footfall.replay.stop()` deletes every recording of the visit. Before, one that had ended because it was full or an
+  upload failed stayed until it was 30 days old. A deletion that fails is tried again, also on the next page.
 
 ## 1.2.1 — 2026-12-30
 

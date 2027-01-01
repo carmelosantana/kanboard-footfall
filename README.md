@@ -137,7 +137,8 @@ count that visit. Elements that no longer exist are listed as gone.
 
 With **Session replay** on, a site can record visits — but only once your own consent banner calls
 `footfall.replay.start()` after the visitor agrees. `footfall.replay.stop()` ends the recording and deletes it, also
-when the start is still on its way.
+when the start is still on its way, and every earlier one of the visit. Its promise is true once they are deleted; a
+deletion that fails is tried again, also on the next page. Each browser tab is a visit of its own here.
 Recording uses [rrweb](https://github.com/rrweb-io/rrweb) 2.4.1 (MIT), shipped with the plugin under
 `Assets/vendor/rrweb` and loaded only on consent.
 
@@ -187,8 +188,8 @@ by the web server, as Kanboard itself requires. One Kanboard host is assumed.
 ## Privacy
 
 - No cookies and no browser storage are used for tracking. The collect endpoint never sets a cookie and leaves
-  Kanboard's own sessions untouched. Only a replay the visitor agreed to keeps its recording id in
-  `sessionStorage`, for that tab.
+  Kanboard's own sessions untouched. Only replays the visitor agreed to keep their recording ids in
+  `sessionStorage`, for that tab, so that they can be deleted.
 - The tracker sends the page's host and path, the referring site's host, the `utm_*` values, the screen width, the
   browser language and, for events, the name and properties you give it. Ad click ids become a "paid" flag. Query
   strings, fragments and full referrer URLs never leave the browser. Page titles are kept only when a manager turns

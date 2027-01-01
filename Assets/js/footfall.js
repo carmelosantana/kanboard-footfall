@@ -165,6 +165,8 @@
 
     const PIECE = 16000;
     const REPLAY_KEY = 'footfallReplay';
+    const REPLAY_PAST = 'footfallReplayPast';
+    const REPLAY_GONE = 'footfallReplayGone';
     // M0: every text node and input masked; media, canvas, SVG and frames left out as blank boxes.
     const MASK = {
         maskAllInputs: true,
@@ -197,6 +199,7 @@
      * Session replay, started by the site after consent: footfall.replay.start() and .stop(). The server decides
      * whether this visitor is recorded; the recorder loads only then. Chunks go one at a time, in order.
      * Each path is asked about, also one that opens without a load: the site may have excluded it.
+     * The id of a recording is kept until that is deleted, also when it is over, so that stop() can delete it.
      */
     function replayClient(env) {
         let token = null;
@@ -215,23 +218,58 @@
         let pause = 0;
         let sending = Promise.resolve();
 
-        function remember(value) {
+        const past = new Set(read(REPLAY_PAST)); // over, and there as long as the visitor agrees
+        const gone = new Set(read(REPLAY_GONE)); // the visitor took the consent back; the server did not confirm yet
+
+        function read(key) {
             try {
-                if (value) {
-                    env.storage?.setItem(REPLAY_KEY, value);
-                } else {
-                    env.storage?.removeItem(REPLAY_KEY);
-                }
+                return (env.storage?.getItem(key) || '').split(' ').filter(Boolean);
             } catch {
-                // Storage may be denied; the recording then ends with the page.
+                return [];
             }
         }
 
-        function saved() {
+        function write(key, ids) {
             try {
-                return env.storage?.getItem(REPLAY_KEY) || undefined;
+                if (ids.length) {
+                    env.storage?.setItem(key, ids.join(' '));
+                } else {
+                    env.storage?.removeItem(key);
+                }
             } catch {
-                return undefined;
+                // Storage may be denied; what is known then ends with the page.
+            }
+        }
+
+        function known() {
+            return token || read(REPLAY_KEY)[0];
+        }
+
+        /** The recording is over, but not the consent. */
+        function over(id) {
+            if (id) {
+                past.add(id);
+                write(REPLAY_PAST, [...past]);
+            }
+            write(REPLAY_KEY, []);
+        }
+
+        /** Deletes what was taken back, and tries again a few times, and once more on the next page. */
+        async function clean(tries = 3) {
+            write(REPLAY_GONE, [...gone]);
+            for (const id of [...gone]) {
+                try {
+                    const reply = await env.request('/api/replay/stop', { t: id }, true);
+                    if (reply?.status === 204) {
+                        gone.delete(id);
+                        write(REPLAY_GONE, [...gone]);
+                    }
+                } catch {
+                    // Tried again below.
+                }
+            }
+            if (gone.size && tries > 1) {
+                env.later(() => clean(tries - 1), 10000);
             }
         }
 
@@ -291,15 +329,10 @@
                     if (token !== current) {
                         return;
                     }
-                    try {
-                        const reply = await env.request('/api/replay', body, final ? true : undefined);
-                        if (reply?.status !== 204) {
-                            halt();
-                            remember(null);
-                        }
-                    } catch {
+                    const reply = await env.request('/api/replay', body, final ? true : undefined).catch(() => null);
+                    if (reply?.status !== 204 && token === current) {
                         halt();
-                        remember(null);
+                        over(current);
                     }
                 });
             });
@@ -323,7 +356,7 @@
                     }
                 }
                 const body = { s: env.site, h: env.host(), p: path };
-                const resume = saved();
+                const resume = known();
                 if (resume) {
                     body.t = resume;
                 }
@@ -331,21 +364,25 @@
                 const t = reply?.body?.t;
                 if (mine !== round) {
                     if (typeof t === 'string') {
-                        await env.request('/api/replay/stop', { t }, true);
+                        gone.add(t);
+                        await clean();
                     }
                     return false;
                 }
                 if ((reply?.status !== 200 && reply?.status !== 201) || typeof t !== 'string') {
                     if (reply?.status === 204) {
                         halt();
-                        remember(null);
+                        over(resume);
                     }
                     // After a 403 the recording stays known: stop() deletes it, an allowed page goes on with it.
                     return false;
                 }
+                if (resume && resume !== t) {
+                    over(resume);
+                }
                 token = t;
                 seq = Number.isInteger(reply.body.q) ? reply.body.q : 0;
-                remember(token);
+                write(REPLAY_KEY, [token]);
                 if (now !== turn) {
                     return false;
                 }
@@ -401,22 +438,24 @@
             }, 300);
         }
 
+        /** True when there was something and all of it is deleted. */
         async function stop() {
-            const current = token || saved();
             const pending = starting !== null;
+            [known(), ...past].forEach((id) => id && gone.add(id));
+            const some = pending || gone.size > 0;
             round++;
             env.forget(pause);
             halt();
-            remember(null);
-            if (!current) {
-                return pending;
-            }
-            try {
-                await env.request('/api/replay/stop', { t: current }, true);
-            } catch {
-                // The server prunes a recording that stops arriving.
-            }
-            return true;
+            past.clear();
+            const cleaned = clean();
+            write(REPLAY_PAST, []);
+            write(REPLAY_KEY, []);
+            await cleaned;
+            return some && gone.size === 0;
+        }
+
+        if (gone.size) {
+            clean();
         }
 
         return { start, stop, flush, moved };
