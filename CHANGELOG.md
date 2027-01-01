@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 — 2027-01-01
 
 - "Open on page", opened while logged out, reaches the site after the login with Kanboard 1.2.61 too. That version's pages
   let a form lead only to Kanboard itself, so a browser stopped there.
