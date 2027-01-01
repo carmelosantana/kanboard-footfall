@@ -165,6 +165,8 @@
 
     const PIECE = 16000;
     const REPLAY_KEY = 'footfallReplay';
+    const REPLAY_PAST = 'footfallReplayPast';
+    const REPLAY_GONE = 'footfallReplayGone';
     // M0: every text node and input masked; media, canvas, SVG and frames left out as blank boxes.
     const MASK = {
         maskAllInputs: true,
@@ -196,6 +198,8 @@
     /**
      * Session replay, started by the site after consent: footfall.replay.start() and .stop(). The server decides
      * whether this visitor is recorded; the recorder loads only then. Chunks go one at a time, in order.
+     * Each path is asked about, also one that opens without a load: the site may have excluded it.
+     * The id of a recording is kept until that is deleted, also when it is over, so that stop() can delete it.
      */
     function replayClient(env) {
         let token = null;
@@ -208,39 +212,88 @@
         let burst = [];
         let starting = null;
         let round = 0; // stop() ends the round, so a start reply that comes later is taken back
+        let turn = 0; // each question, move and end: only the recorder of the latest one is heard
+        let page; // the path last asked about
+        let agreed = false;
+        let pause = 0;
         let sending = Promise.resolve();
 
-        function remember(value) {
+        const past = new Set(read(REPLAY_PAST)); // over, and there as long as the visitor agrees
+        const gone = new Set(read(REPLAY_GONE)); // the visitor took the consent back; the server did not confirm yet
+
+        function read(key) {
             try {
-                if (value) {
-                    env.storage?.setItem(REPLAY_KEY, value);
+                return (env.storage?.getItem(key) || '').split(' ').filter(Boolean);
+            } catch {
+                return [];
+            }
+        }
+
+        function write(key, ids) {
+            try {
+                if (ids.length) {
+                    env.storage?.setItem(key, ids.join(' '));
                 } else {
-                    env.storage?.removeItem(REPLAY_KEY);
+                    env.storage?.removeItem(key);
                 }
             } catch {
-                // Storage may be denied; the recording then ends with the page.
+                // Storage may be denied; what is known then ends with the page.
             }
         }
 
-        function saved() {
-            try {
-                return env.storage?.getItem(REPLAY_KEY) || undefined;
-            } catch {
-                return undefined;
+        function known() {
+            return token || read(REPLAY_KEY)[0];
+        }
+
+        /** The recording is over, but not the consent. */
+        function over(id) {
+            if (id) {
+                past.add(id);
+                write(REPLAY_PAST, [...past]);
+            }
+            write(REPLAY_KEY, []);
+        }
+
+        /** Deletes what was taken back, and tries again a few times, and once more on the next page. */
+        async function clean(tries = 3) {
+            write(REPLAY_GONE, [...gone]);
+            for (const id of [...gone]) {
+                try {
+                    const reply = await env.request('/api/replay/stop', { t: id }, true);
+                    if (reply?.status === 204) {
+                        gone.delete(id);
+                        write(REPLAY_GONE, [...gone]);
+                    }
+                } catch {
+                    // Tried again below.
+                }
+            }
+            if (gone.size && tries > 1) {
+                env.later(() => clean(tries - 1), 10000);
             }
         }
 
-        function halt() {
+        function detach() {
+            turn++;
             stopRecording?.();
             stopRecording = null;
             env.clear(timer);
             timer = 0;
+        }
+
+        function halt() {
+            detach();
             buffer = [];
             token = null;
             starting = null;
+            agreed = false;
         }
 
         function emit(event) {
+            if (env.path() !== page) {
+                moved();
+                return;
+            }
             buffer.push(event);
             if (event.type === 3 && event.data?.source === 2 && event.data.type === 2) {
                 clicks++;
@@ -276,88 +329,136 @@
                     if (token !== current) {
                         return;
                     }
-                    try {
-                        const reply = await env.request('/api/replay', body, final ? true : undefined);
-                        if (reply?.status !== 204) {
-                            halt();
-                            remember(null);
-                        }
-                    } catch {
+                    const reply = await env.request('/api/replay', body, final ? true : undefined).catch(() => null);
+                    if (reply?.status !== 204 && token === current) {
                         halt();
-                        remember(null);
+                        over(current);
                     }
                 });
             });
             return sending;
         }
 
-        function start() {
-            if (starting) {
-                return starting;
-            }
-            const ask = { s: env.site, h: env.host(), p: env.path() };
-            const resume = saved();
-            if (resume) {
-                ask.t = resume;
-            }
+        async function ask() {
             const mine = round;
-            const request = env.request('/api/replay/start', ask).then(async (reply) => {
+            const now = ++turn;
+            const path = env.path();
+            page = path;
+            env.forget(pause);
+            if (env.excluded(path)) {
+                return false;
+            }
+            try {
+                if (token) {
+                    await sending; // The server counts the chunks it has.
+                    if (now !== turn) {
+                        return false;
+                    }
+                }
+                const body = { s: env.site, h: env.host(), p: path };
+                const resume = known();
+                if (resume) {
+                    body.t = resume;
+                }
+                const reply = await env.request('/api/replay/start', body);
                 const t = reply?.body?.t;
                 if (mine !== round) {
                     if (typeof t === 'string') {
-                        await env.request('/api/replay/stop', { t }, true);
+                        gone.add(t);
+                        await clean();
                     }
                     return false;
                 }
-                if ((reply?.status !== 200 && reply?.status !== 201) || typeof reply.body?.t !== 'string') {
-                    starting = null;
-                    if (reply?.status === 204 || reply?.status === 403) {
-                        remember(null);
+                if ((reply?.status !== 200 && reply?.status !== 201) || typeof t !== 'string') {
+                    if (reply?.status === 204) {
+                        halt();
+                        over(resume);
                     }
+                    // After a 403 the recording stays known: stop() deletes it, an allowed page goes on with it.
                     return false;
                 }
-                token = reply.body.t;
+                if (resume && resume !== t) {
+                    over(resume);
+                }
+                token = t;
                 seq = Number.isInteger(reply.body.q) ? reply.body.q : 0;
-                remember(token);
-                const record = await env.load();
-                if (mine !== round) {
+                write(REPLAY_KEY, [token]);
+                if (now !== turn) {
                     return false;
                 }
-                if (typeof record !== 'function' || token !== reply.body.t) {
+                const record = await env.load();
+                if (now !== turn) {
+                    return false;
+                }
+                if (typeof record !== 'function') {
                     halt();
                     return false;
                 }
-                stopRecording = record({ ...MASK, emit }) || null;
+                if (env.path() !== path) {
+                    moved();
+                    return false;
+                }
+                stopRecording = record({ ...MASK, emit: (event) => { if (now === turn) { emit(event); } } }) || null;
                 timer = env.every(() => flush(), 5000);
                 return true;
-            }).catch(() => {
-                if (mine === round) {
-                    starting = null;
-                }
-                return false;
-            });
-            starting = request;
-            return request;
-        }
-
-        async function stop() {
-            const current = token || saved();
-            const pending = starting !== null;
-            round++;
-            halt();
-            remember(null);
-            if (!current) {
-                return pending;
-            }
-            try {
-                await env.request('/api/replay/stop', { t: current }, true);
             } catch {
-                // The server prunes a recording that stops arriving.
+                return false;
             }
-            return true;
         }
 
-        return { start, stop, flush };
+        function start() {
+            agreed = true;
+            if (!starting) {
+                const request = ask();
+                starting = request;
+                request.then((on) => {
+                    if (!on && starting === request) {
+                        starting = null;
+                    }
+                });
+            }
+            return starting;
+        }
+
+        /** The page changed its address without a load: recording is off until the server allows the new path. */
+        function moved() {
+            if (!agreed || env.path() === page) {
+                return;
+            }
+            flush();
+            detach();
+            const now = turn;
+            env.forget(pause);
+            pause = env.later(async () => {
+                await starting; // A question still out may bring the recording to go on with.
+                if (now === turn) {
+                    starting = null;
+                    start();
+                }
+            }, 300);
+        }
+
+        /** True when there was something and all of it is deleted. */
+        async function stop() {
+            const pending = starting !== null;
+            [known(), ...past].forEach((id) => id && gone.add(id));
+            const some = pending || gone.size > 0;
+            round++;
+            env.forget(pause);
+            halt();
+            past.clear();
+            const cleaned = clean();
+            write(REPLAY_PAST, []);
+            write(REPLAY_KEY, []);
+            await cleaned;
+            return some && gone.size === 0;
+        }
+
+        if (gone.size) {
+            clean();
+        }
+
+        return { start, stop, flush, moved };
     }
 
     function loadScript(src, name) {
@@ -453,6 +554,7 @@
             site,
             host: () => location.hostname,
             path: () => location.pathname,
+            excluded: (path) => excluded(path, rules),
             storage: (() => {
                 try {
                     return globalThis.sessionStorage;
@@ -472,6 +574,8 @@
                 .then((lib) => (lib ? loadScript(base + 'plugins/Footfall/Assets/js/footfall-recorder.js', 'footfallRecord') : null)),
             every: (fn, ms) => setInterval(fn, ms),
             clear: (id) => clearInterval(id),
+            later: (fn, ms) => setTimeout(fn, ms),
+            forget: (id) => clearTimeout(id),
         });
         track.replay = {
             start: () => (replay ? replay.start() : Promise.resolve(false)),
@@ -632,6 +736,7 @@
         window.addEventListener('pagehide', () => replay?.flush(true));
 
         function pathChanged() {
+            replay?.moved();
             if (page !== location.pathname) {
                 flush();
                 page = location.pathname;
@@ -651,6 +756,7 @@
         const replaceState = history.replaceState;
         history.replaceState = function (...args) {
             const result = replaceState.apply(this, args);
+            replay?.moved();
             clearTimeout(timer);
             timer = setTimeout(pathChanged, 300);
             return result;

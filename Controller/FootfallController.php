@@ -75,7 +75,10 @@ final class FootfallController extends BaseController
         $now = time();
         $q = Query::fromRequest((int) $site['id'], $params, $now);
         $token = $this->footfallHeat->overlayToken((int) $site['id'], $path, $q->firstDay(), $q->lastDay(), $now);
-        $this->response->redirect('https://'.$site['domain'].str_replace('#', '%23', $path).'#footfall-heat='.$token);
+        // A page that goes on by itself, no redirect: someone who had to log in first comes from the login page's form, and since
+        // Kanboard 1.2.61 a browser stops a form that leads to another address, redirects included. This page ends the form's way.
+        $this->response->withHeader('Cache-Control', 'no-store');
+        $this->response->html($this->template->render('Footfall:dash/go', ['to' => 'https://'.$site['domain'].str_replace('#', '%23', $path).'#footfall-heat='.$token, 'domain' => $site['domain']]));
     }
 
     /** Realtime figures for the poll on the Brief: active visitors, views per minute, the latest hits. */
