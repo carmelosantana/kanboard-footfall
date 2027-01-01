@@ -4,6 +4,8 @@
 
 - "Open on page", opened while logged out, reaches the site after the login with Kanboard 1.2.61 too. That version's pages
   let a form lead only to Kanboard itself, so a browser stopped there.
+- Session replay stops on an excluded page that a site opens without loading it anew, and goes on after it. Before, the
+  recording ran on there, with its texts masked as everywhere. Paths in `data-exclude` are no longer recorded either.
 
 ## 1.2.1 — 2026-12-30
 

@@ -145,6 +145,8 @@ Recording uses [rrweb](https://github.com/rrweb-io/rrweb) 2.4.1 (MIT), shipped w
   Addresses lose their query string and fragment, and only attributes needed for layout are kept. Stylesheets lose
   every string, address, font and comment. The same cleaning runs again when a recording is read.
   Do Not Track, Global Privacy Control and bots are refused, as is a visitor Footfall has not counted.
+- Excluded paths are not recorded, neither the site's nor those in the tag's `data-exclude`, also when the site opens
+  them without loading a page: recording is off as soon as the address changes, until the server allows the new path.
 - The replay sample (percent of consenting visits) is set per site. Caps: 48 KB per chunk, 2 MB or 400 chunks per
   recording, 200 recordings per site per day; recording stops when the server has less than 256 MB free.
 - Only project managers can watch. The player runs in a sandboxed frame under a strict Content Security Policy:
